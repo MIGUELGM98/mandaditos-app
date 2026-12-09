@@ -9,8 +9,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Server, type Socket } from 'socket.io';
 import { z } from 'zod';
-import type { Order, UserSession } from '../../src/types/index.ts';
-import { groupDrivers } from './admin.ts';
+import type {
+  Order,
+  TrackingSnapshot,
+  UserSession,
+} from '../../src/types/index.ts';
+import { groupDrivers, groupStats } from './admin.ts';
 import {
   allowAttempt,
   AuthError,
@@ -25,31 +29,41 @@ import {
   userByToken,
 } from './auth.ts';
 import { migrate, pool } from './db.ts';
+import { Dispatcher } from './dispatch.ts';
 import { LiveDrivers } from './drivers.ts';
 import {
   activeOrderIdsByDriver,
   applyPatch,
   assignOrder,
   assignSchema,
+  claimOrder,
+  claimSchema,
   getOrder,
+  guestAction,
+  guestOrderSchema,
+  insertGuestOrder,
   insertMessage,
-  insertOrder,
   loadForUser,
   messageSchema,
-  newOrderSchema,
+  orderByTracking,
   orderPatchSchema,
+  publicOrder,
   RuleError,
 } from './orders.ts';
+import { ensureAdminSlugs, portalBySlug, portalOfAdmin } from './portal.ts';
 
 const PORT = Number(process.env.PORT ?? 4531);
 const here = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.resolve(here, '../../dist');
 
 await migrate();
+await ensureAdminSlugs();
 const live = new LiveDrivers();
 for (const [driverId, orderId] of await activeOrderIdsByDriver()) {
   live.setActive(driverId, orderId);
 }
+const dispatcher = new Dispatcher();
+await dispatcher.load();
 
 // =====================================================================
 // HTTP
@@ -110,24 +124,6 @@ const passwordField = z
   .min(8, 'La contraseña debe tener al menos 8 caracteres')
   .max(72);
 const nameField = z.string().trim().min(2, 'Escribe tu nombre').max(40);
-
-/** Solo los clientes se registran solos. Repartidores los crea su admin; admins, el dueño. */
-app.post(
-  '/api/auth/register',
-  handle(async (req, res) => {
-    if (!allowAttempt(`register:${req.ip}`, 10, 60 * 60_000)) {
-      res
-        .status(429)
-        .json({ error: 'Demasiados registros, intenta más tarde' });
-      return;
-    }
-    const data = z
-      .object({ name: nameField, phone: phoneField, password: passwordField })
-      .parse(req.body);
-    const user = await createUser({ ...data, role: 'client' });
-    res.json({ user, token: await createSession(user.id) });
-  })
-);
 
 app.post(
   '/api/auth/login',
@@ -241,7 +237,106 @@ admin.patch(
   })
 );
 
+admin.get(
+  '/stats',
+  handle(async (req, res) => {
+    const days = z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(90)
+      .catch(7)
+      .parse(req.query.days);
+    res.json(await groupStats(req.user.id, days));
+  })
+);
+
+admin.get(
+  '/portal',
+  handle(async (req, res) => {
+    res.json({ portal: await portalOfAdmin(req.user.id) });
+  })
+);
+
 app.use('/api/admin', admin);
+
+// ---------- Portal público: el cliente pide sin cuenta ----------
+const pub = express.Router();
+
+async function trackingSnapshot(order: Order): Promise<TrackingSnapshot> {
+  const portal = order.adminId ? await portalOfAdmin(order.adminId) : null;
+  const moving = order.status === 'accepted' || order.status === 'delivering';
+  return {
+    order: publicOrder(order),
+    portal: portal ?? { slug: '', name: 'Mandaditos', phone: '' },
+    driver: moving && order.driverId ? live.position(order.driverId) : null,
+  };
+}
+
+pub.get(
+  '/portals/:slug',
+  handle(async (req, res) => {
+    const found = await portalBySlug(String(req.params.slug));
+    if (!found) {
+      res.status(404).json({ error: 'Este link no existe' });
+      return;
+    }
+    res.json({ portal: found.portal });
+  })
+);
+
+pub.post(
+  '/portals/:slug/orders',
+  handle(async (req, res) => {
+    if (!allowAttempt(`guest-order:${req.ip}`, 20, 60 * 60_000)) {
+      res
+        .status(429)
+        .json({ error: 'Demasiados pedidos seguidos, intenta más tarde' });
+      return;
+    }
+    const found = await portalBySlug(String(req.params.slug));
+    if (!found) {
+      res.status(404).json({ error: 'Este link no existe' });
+      return;
+    }
+    const { order, trackingToken } = await insertGuestOrder(
+      guestOrderSchema.parse(req.body),
+      found.adminId
+    );
+    emitToParties(order, 'order', order);
+    res.json({ trackingToken, ...(await trackingSnapshot(order)) });
+  })
+);
+
+pub.get(
+  '/track/:token',
+  handle(async (req, res) => {
+    const order = await orderByTracking(String(req.params.token));
+    if (!order) {
+      res.status(404).json({ error: 'Pedido no encontrado' });
+      return;
+    }
+    res.json(await trackingSnapshot(order));
+  })
+);
+
+pub.post(
+  '/track/:token/:action',
+  handle(async (req, res) => {
+    const action = z
+      .enum(['cancel', 'received'])
+      .parse(String(req.params.action));
+    const order = await guestAction(String(req.params.token), action);
+    syncDriverBusy(order);
+    if (order.status === 'delivered' && order.driverId) {
+      await live.refreshStats(order.driverId);
+    }
+    emitToParties(order, 'order', order);
+    res.json(await trackingSnapshot(order));
+  })
+);
+
+app.use('/api/public', pub);
 app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'No encontrado' });
 });
@@ -292,8 +387,13 @@ function emitToParties(
   payload: unknown,
   extraUserIds: string[] = []
 ) {
-  const rooms = [room(order.clientId), ...extraUserIds.map(room)];
-  if (!order.driverIsBot) {
+  // Los repartidores a los que se les ofreció también se enteran (p. ej. ya lo tomó otro)
+  const rooms = [...extraUserIds, ...dispatcher.offeredTo(order.id)].map(room);
+  dispatcher.sync(order);
+  if (order.clientId) {
+    rooms.push(room(order.clientId));
+  }
+  if (order.driverId && !order.driverIsBot) {
     rooms.push(room(order.driverId));
   }
   if (order.adminId) {
@@ -313,8 +413,16 @@ function errorText(e: unknown) {
   return 'Error del servidor';
 }
 
-function syncDriverBusy(order: Order) {
-  if (order.driverIsBot) {
+function syncDriverBusy(order: Order, previousDriverId?: string | null) {
+  // Quien lo traía antes (lo rechazó o se lo reasignaron) queda libre
+  if (
+    previousDriverId &&
+    previousDriverId !== order.driverId &&
+    live.activeOrder.get(previousDriverId) === order.id
+  ) {
+    live.setActive(previousDriverId, null);
+  }
+  if (order.driverIsBot || !order.driverId) {
     return;
   }
   const active = order.status === 'accepted' || order.status === 'delivering';
@@ -355,14 +463,21 @@ io.on('connection', async (socket: Socket) => {
   });
 
   socket.on('driver:offline', () => live.remove(user.id));
+  if (user.role === 'driver') {
+    // Que le vuelvan a llegar los pedidos abiertos que califiquen
+    dispatcher.forgetDriver(user.id);
+  }
 
   socket.on(
-    'order:create',
+    'order:claim',
     inOrder(async (raw: unknown, ack: Ack) => {
       try {
-        const order = await insertOrder(newOrderSchema.parse(raw), user, {
-          driverAvailable: (id) => live.isAvailable(id),
+        const order = await claimOrder(claimSchema.parse(raw), user, {
+          canClaim: (orderId, driverId) =>
+            dispatcher.canClaim(orderId, driverId),
+          driverBusyWith: (id) => live.activeOrder.get(id),
         });
+        syncDriverBusy(order);
         emitToParties(order, 'order', order);
         ack({ ok: true, order });
       } catch (e) {
@@ -381,14 +496,16 @@ io.on('connection', async (socket: Socket) => {
         const order = await applyPatch(data, user, {
           driverBusyWith: (id) => live.activeOrder.get(id),
         });
-        syncDriverBusy(order);
+        syncDriverBusy(order, user.id);
         if (
           !order.driverIsBot &&
+          order.driverId &&
           (order.status === 'delivered' || data.patch.rating)
         ) {
           await live.refreshStats(order.driverId);
         }
-        emitToParties(order, 'order', order);
+        // Quien lo cambió también recibe la versión final (p. ej. el repartidor que lo rechazó)
+        emitToParties(order, 'order', order, [user.id]);
         ack({ ok: true, order });
       } catch (e) {
         // Regresar el estado real para que el navegador deshaga su cambio optimista
@@ -411,11 +528,14 @@ io.on('connection', async (socket: Socket) => {
             driverBusyWith: (id) => live.activeOrder.get(id),
           }
         );
-        if (live.activeOrder.get(previousDriverId) === order.id) {
-          live.setActive(previousDriverId, null);
-        }
+        syncDriverBusy(order, previousDriverId);
         // El repartidor anterior también recibe el cambio (así desaparece de su lista)
-        emitToParties(order, 'order', order, [previousDriverId]);
+        emitToParties(
+          order,
+          'order',
+          order,
+          previousDriverId ? [previousDriverId] : []
+        );
         ack({ ok: true, order });
       } catch (e) {
         ack({ ok: false, error: errorText(e) });
@@ -450,6 +570,9 @@ io.on('connection', async (socket: Socket) => {
 // Lista de repartidores en vivo: se manda a todos como máximo una vez por segundo
 setInterval(() => {
   live.pruneStale();
+  dispatcher.tick(live, (driverId, order) =>
+    io.to(room(driverId)).emit('order', order)
+  );
   if (live.dirty) {
     live.dirty = false;
     io.emit('drivers', live.list());

@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import BottomNav from '@/components/layout/BottomNav.vue';
 import MapView from '@/components/map/MapView.vue';
+import OfferCard from '@/components/orders/OfferCard.vue';
 import RequestCard from '@/components/orders/RequestCard.vue';
 import AppButton from '@/components/ui/AppButton.vue';
 import OnlineSwitch from '@/components/ui/OnlineSwitch.vue';
@@ -61,9 +62,15 @@ const stopFirstFix = watch(
   }
 );
 
+async function claim(o: Order) {
+  if (await driver.claim(o)) {
+    router.push(`/driver/nav/${o.id}`);
+  }
+}
+
 async function accept(o: Order) {
   await driver.accept(o);
-  router.push(`/orders/${o.id}`);
+  router.push(`/driver/nav/${o.id}`);
 }
 
 function logout() {
@@ -190,17 +197,42 @@ function logout() {
           <div class="mt-0.5 text-lg font-bold">
             {{ driverHeadline(active) }}
           </div>
-          <p class="truncate text-sm text-white/80">{{ active.description }}</p>
+          <p class="truncate text-sm text-white/80">
+            {{
+              active.status === 'accepted'
+                ? `🏪 ${active.pickup?.label}`
+                : `🏠 ${active.dropoff.label}`
+            }}
+          </p>
           <div class="mt-3 grid grid-cols-2 gap-2">
             <AppButton
               variant="ghost"
-              @click="router.push(`/orders/${active.id}/chat`)"
-              >💬 Chat</AppButton
+              @click="router.push(`/orders/${active.id}`)"
+              >Ver detalle</AppButton
             >
-            <AppButton @click="router.push(`/orders/${active.id}`)"
-              >Ver pedido</AppButton
+            <AppButton @click="router.push(`/driver/nav/${active.id}`)"
+              >🧭 Navegar</AppButton
             >
           </div>
+        </div>
+
+        <div
+          v-if="driver.online && driver.offers.length"
+          class="mb-3 space-y-3"
+        >
+          <h2 class="text-sm font-bold uppercase tracking-wide text-ink-mute">
+            Pedidos disponibles ({{ driver.offers.length }})
+          </h2>
+          <OfferCard
+            v-for="o in driver.offers"
+            :key="o.id"
+            :order="o"
+            :from="driver.position"
+            :disabled="!!active"
+            :loading="driver.claiming === o.id"
+            @claim="claim(o)"
+            @dismiss="driver.dismiss(o)"
+          />
         </div>
 
         <div v-if="driver.incoming.length" class="space-y-3">
@@ -215,18 +247,19 @@ function logout() {
           />
         </div>
 
-        <div v-else-if="!active" class="py-4 text-center">
+        <div
+          v-else-if="!active && !(driver.online && driver.offers.length)"
+          class="py-4 text-center"
+        >
           <div class="text-3xl">{{ driver.online ? '📡' : '😴' }}</div>
           <div class="mt-1 font-semibold">
-            {{
-              driver.online ? 'Esperando solicitudes…' : 'Estás desconectado'
-            }}
+            {{ driver.online ? 'Esperando pedidos…' : 'Estás desconectado' }}
           </div>
           <p class="mx-auto mt-1 max-w-[280px] text-xs text-ink-mute">
             {{
               driver.online
-                ? 'Abre otra pestaña como cliente y pídete un mandado para probar.'
-                : 'Actívate para que los clientes te vean y te puedan pedir.'
+                ? 'Los pedidos nuevos te aparecen aquí: primero a los que están cerca de donde se recoge, luego a todos. El primero que lo toma se lo queda.'
+                : 'Actívate para recibir pedidos.'
             }}
           </p>
         </div>

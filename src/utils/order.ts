@@ -1,4 +1,3 @@
-import { appConfig } from '@/config/app.config';
 import type { Order, OrderCategory, OrderStatus } from '@/types';
 import { firstName } from './format';
 
@@ -30,7 +29,7 @@ export const CATEGORY_META: Record<
 export const STATUS_META: Record<OrderStatus, { label: string; tone: string }> =
   {
     pending: {
-      label: 'Esperando respuesta',
+      label: 'Pendiente',
       tone: 'bg-amber-100 text-amber-800',
     },
     accepted: { label: 'Aceptado', tone: 'bg-blue-100 text-blue-800' },
@@ -43,6 +42,13 @@ export const STATUS_META: Record<OrderStatus, { label: string; tone: string }> =
     cancelled: { label: 'Cancelado', tone: 'bg-gray-100 text-gray-600' },
   };
 
+/** Pedido nuevo del portal que el jefe de grupo aún no asigna */
+export const needsDriver = (o: Order) => o.status === 'pending' && !o.driverId;
+
+/** Un repartidor lo rechazó y volvió al jefe de grupo */
+export const wasJustRejected = (o: Order) =>
+  needsDriver(o) && o.history[o.history.length - 1]?.status === 'rejected';
+
 export function timelineLabel(
   status: OrderStatus,
   o: Order,
@@ -50,11 +56,9 @@ export function timelineLabel(
 ): string {
   switch (status) {
     case 'pending':
-      return asDriver ? 'Solicitud recibida' : 'Solicitud enviada';
+      return asDriver ? 'Te asignaron el pedido' : 'Pedido recibido';
     case 'accepted':
-      return o.pickup
-        ? 'Aceptado · va por el pedido'
-        : 'Aceptado · consiguiendo el pedido';
+      return 'Aceptado · va por el pedido';
     case 'delivering':
       return 'En camino a la entrega';
     case 'delivered':
@@ -64,61 +68,37 @@ export function timelineLabel(
   }
 }
 
-export function clientHeadline(o: Order): string {
-  const d = firstName(o.driverName);
-  switch (o.status) {
-    case 'pending':
-      return `Esperando que ${d} acepte…`;
-    case 'accepted':
-      return o.pickup
-        ? `${d} va por tu pedido`
-        : `${d} está consiguiendo tu pedido`;
-    case 'delivering':
-      return `${d} va hacia ti`;
-    case 'delivered':
-      return '¡Pedido entregado!';
-    case 'rejected':
-      return `${d} no pudo tomar tu pedido`;
-    case 'cancelled':
-      return 'Cancelaste este pedido';
-  }
-}
-
 export function driverHeadline(o: Order): string {
   switch (o.status) {
     case 'pending':
-      return 'Nueva solicitud';
+      return 'Nuevo pedido para ti';
     case 'accepted':
-      return o.pickup ? 'Ve a recoger el pedido' : 'Consigue el pedido';
+      return 'Ve a recoger el pedido';
     case 'delivering':
       return `Lleva el pedido a ${firstName(o.clientName)}`;
     case 'delivered':
       return '¡Entregado! Buen trabajo';
     case 'rejected':
-      return 'Rechazaste esta solicitud';
+      return 'Rechazaste este pedido';
     case 'cancelled':
-      return 'El cliente canceló el pedido';
+      return 'El pedido se canceló';
   }
-}
-
-/** Tarifa sugerida a partir de la distancia por calle */
-export function suggestFee(meters: number): number {
-  const { baseFee, perKm, minFee } = appConfig.pricing;
-  const raw = baseFee + (meters / 1000) * perKm;
-  return Math.max(minFee, Math.round(raw / 5) * 5);
 }
 
 /** Encabezado para el jefe de grupo */
 export function adminHeadline(o: Order): string {
-  const d = firstName(o.driverName);
+  const d = firstName(o.driverName ?? '');
   const c = firstName(o.clientName);
   switch (o.status) {
     case 'pending':
+      if (!o.driverId) {
+        return wasJustRejected(o)
+          ? 'Lo rechazaron: buscando otro repartidor'
+          : 'Buscando repartidor…';
+      }
       return `Esperando que ${d} acepte`;
     case 'accepted':
-      return o.pickup
-        ? `${d} va por el pedido`
-        : `${d} está consiguiendo el pedido`;
+      return `${d} va por el pedido`;
     case 'delivering':
       return `${d} va con ${c}`;
     case 'delivered':

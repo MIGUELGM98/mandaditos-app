@@ -6,7 +6,6 @@ import OrderSummary from '@/components/orders/OrderSummary.vue';
 import OrderTimeline from '@/components/orders/OrderTimeline.vue';
 import AppAvatar from '@/components/ui/AppAvatar.vue';
 import AppButton from '@/components/ui/AppButton.vue';
-import StarRating from '@/components/ui/StarRating.vue';
 import StatusBadge from '@/components/ui/StatusBadge.vue';
 import { appConfig } from '@/config/app.config';
 import { backend } from '@/services/backend.service';
@@ -17,14 +16,9 @@ import {
   useSessionStore,
 } from '@/store';
 import type { LatLng } from '@/types';
-import { colorFor, firstName } from '@/utils/format';
+import { colorFor, formatPhone } from '@/utils/format';
 import { distanceM, formatDistance, formatEta } from '@/utils/geo';
-import {
-  adminHeadline,
-  clientHeadline,
-  driverHeadline,
-  isActive,
-} from '@/utils/order';
+import { adminHeadline, driverHeadline, isActive } from '@/utils/order';
 
 const route = useRoute();
 const router = useRouter();
@@ -37,7 +31,18 @@ const asAdmin = computed(() => session.isAdmin);
 const mapRef = ref<InstanceType<typeof MapView> | null>(null);
 const order = computed(() => rt.orderById(String(route.params.id)));
 const asDriver = computed(
-  () => !!order.value && order.value.driverId === session.user?.id
+  () => !!order.value?.driverId && order.value.driverId === session.user?.id
+);
+
+// El repartidor con el pedido en curso va directo a la navegación
+watch(
+  () => [asDriver.value, order.value?.status] as const,
+  ([mine, status]) => {
+    if (mine && (status === 'accepted' || status === 'delivering')) {
+      router.replace(`/driver/nav/${order.value!.id}`);
+    }
+  },
+  { immediate: true }
 );
 
 /** Posición del repartidor: la mía si soy él, si no la que llega en tiempo real */
@@ -58,12 +63,15 @@ const driverMarker = computed(() => {
   if (!o || !p || !isActive(o)) {
     return [];
   }
+  if (!o.driverId) {
+    return [];
+  }
   const live = rt.driverById(o.driverId);
   return [
     {
       id: o.driverId,
-      name: o.driverName,
-      vehicle: o.driverVehicle,
+      name: o.driverName ?? 'Repartidor',
+      vehicle: o.driverVehicle ?? 'Moto',
       rating: live?.rating ?? 5,
       trips: live?.trips ?? 0,
       online: true,
@@ -101,35 +109,36 @@ const headline = computed(() => {
   if (!o) {
     return '';
   }
-  return asAdmin.value
-    ? adminHeadline(o)
-    : asDriver.value
-      ? driverHeadline(o)
-      : clientHeadline(o);
+  return asDriver.value ? driverHeadline(o) : adminHeadline(o);
 });
 
-/** Con quién habla cada rol (el jefe ve a los dos) */
+/** A quién contactar: el cliente por teléfono; el jefe también ve al repartidor */
 const contacts = computed(() => {
   const o = order.value;
   if (!o) {
     return [];
   }
   const client = {
-    id: o.clientId,
+    id: o.clientId ?? `guest-${o.id}`,
     name: o.clientName,
-    sub: 'Cliente',
+    sub: o.customerPhone ? formatPhone(o.customerPhone) : 'Cliente',
     moto: false,
+    phone: o.customerPhone,
+    chat: !!o.clientId,
   };
-  const driver = {
-    id: o.driverId,
-    name: o.driverName,
-    sub: o.driverVehicle,
-    moto: true,
-  };
-  if (asAdmin.value) {
-    return [driver, client];
+  const list = asAdmin.value || asDriver.value ? [client] : [];
+  if (asAdmin.value && o.driverId) {
+    const phone = adminStore.drivers.find((d) => d.id === o.driverId)?.phone;
+    list.unshift({
+      id: o.driverId,
+      name: o.driverName ?? 'Repartidor',
+      sub: o.driverVehicle ?? 'Moto',
+      moto: true,
+      phone: phone ?? null,
+      chat: false,
+    });
   }
-  return [asDriver.value ? client : driver];
+  return list;
 });
 
 // ---- Jefe de grupo: reasignar ----
@@ -142,6 +151,7 @@ const canReassign = computed(
     !order.value.driverIsBot &&
     ['pending', 'accepted', 'rejected'].includes(order.value.status)
 );
+const unassigned = computed(() => !!order.value && !order.value.driverId);
 const reassignOptions = computed(() =>
   adminStore.monitored.filter(
     (d) => d.active && d.id !== order.value?.driverId && d.state !== 'busy'
@@ -215,15 +225,10 @@ function cancel() {
   }
 }
 
-function rate(n: number) {
-  if (order.value) {
-    backend.updateOrder(order.value.id, { rating: n });
-  }
-}
-
 async function accept() {
   if (order.value) {
     await driverStore.accept(order.value);
+    router.push(`/driver/nav/${order.value.id}`);
   }
 }
 </script>
@@ -288,7 +293,7 @@ async function accept() {
             >
           </p>
         </div>
-        <StatusBadge :status="order.status" />
+        <StatusBadge :status="order.status" :unassigned="unassigned" />
       </div>
 
       <!-- Contacto -->
@@ -303,8 +308,23 @@ async function accept() {
           <div class="truncate font-semibold">{{ c.name }}</div>
           <div class="truncate text-xs text-ink-soft">{{ c.sub }}</div>
         </div>
+        <template v-if="c.phone">
+          <a
+            :href="`tel:${c.phone}`"
+            class="flex h-11 w-11 items-center justify-center rounded-xl bg-white text-lg shadow-card"
+            aria-label="Llamar"
+            >📞</a
+          >
+          <a
+            :href="`https://wa.me/52${c.phone}`"
+            target="_blank"
+            rel="noopener"
+            class="flex h-11 items-center rounded-xl bg-white px-3 text-sm font-semibold shadow-card"
+            >WhatsApp</a
+          >
+        </template>
         <RouterLink
-          v-if="i === 0"
+          v-else-if="c.chat"
           :to="`/orders/${order.id}/chat`"
           class="relative flex h-11 items-center gap-1.5 rounded-xl bg-white px-3.5 text-sm font-semibold shadow-card"
         >
@@ -331,41 +351,19 @@ async function accept() {
               variant="success"
               size="lg"
               :disabled="!!driverStore.activeOrder"
-              :loading="driverStore.routing"
               @click="accept"
             >
               Aceptar
             </AppButton>
           </div>
           <AppButton
-            v-else-if="order.status === 'accepted'"
+            v-else-if="isActive(order)"
             size="lg"
             block
-            :loading="driverStore.routing"
-            @click="driverStore.pickedUp(order)"
+            @click="router.push(`/driver/nav/${order.id}`)"
           >
-            Ya tengo el pedido · ir con {{ firstName(order.clientName) }}
+            🧭 Navegar
           </AppButton>
-          <AppButton
-            v-else-if="order.status === 'delivering'"
-            variant="success"
-            size="lg"
-            block
-            @click="driverStore.deliver(order)"
-          >
-            Marcar como entregado
-          </AppButton>
-          <p
-            v-if="
-              isActive(order) &&
-              order.status !== 'pending' &&
-              driverStore.source === 'sim'
-            "
-            class="text-center text-xs text-ink-mute"
-          >
-            Modo simulado: tu moto avanza sola por la ruta. Cámbialo a GPS en el
-            inicio.
-          </p>
         </template>
 
         <template v-else-if="asAdmin">
@@ -375,9 +373,11 @@ async function accept() {
           >
             <label class="label" for="reassign">
               {{
-                order.status === 'rejected'
-                  ? 'Pasar el pedido a otro repartidor'
-                  : 'Reasignar a otro repartidor'
+                unassigned
+                  ? 'Asignar a un repartidor'
+                  : order.status === 'rejected'
+                    ? 'Pasar el pedido a otro repartidor'
+                    : 'Reasignar a otro repartidor'
               }}
             </label>
             <select id="reassign" v-model="reassignTo" class="input">
@@ -393,7 +393,7 @@ async function accept() {
               :loading="assigning"
               @click="reassign"
             >
-              Reasignar
+              {{ unassigned ? 'Asignar' : 'Reasignar' }}
             </AppButton>
             <p v-if="!reassignOptions.length" class="text-xs text-ink-mute">
               No hay otros repartidores libres en tu grupo.
@@ -426,44 +426,6 @@ async function accept() {
           <p class="text-center text-xs text-ink-mute">
             Vista de jefe de grupo
           </p>
-        </template>
-
-        <template v-else>
-          <AppButton
-            v-if="order.status === 'pending' || order.status === 'accepted'"
-            variant="danger"
-            block
-            @click="cancel"
-          >
-            Cancelar pedido
-          </AppButton>
-          <AppButton
-            v-if="order.status === 'rejected'"
-            size="lg"
-            block
-            @click="router.push('/client')"
-          >
-            Buscar otro repartidor
-          </AppButton>
-          <div
-            v-if="order.status === 'delivered'"
-            class="rounded-2xl bg-primary-soft p-4 text-center"
-          >
-            <div class="font-semibold">
-              {{
-                order.rating
-                  ? '¡Gracias por calificar!'
-                  : `¿Cómo te fue con ${firstName(order.driverName)}?`
-              }}
-            </div>
-            <div class="mt-2 flex justify-center">
-              <StarRating
-                :model-value="order.rating"
-                :readonly="!!order.rating"
-                @update:model-value="rate"
-              />
-            </div>
-          </div>
         </template>
       </div>
 

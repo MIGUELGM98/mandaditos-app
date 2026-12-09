@@ -17,6 +17,12 @@ const props = withDefaults(
     route?: LatLng[] | null;
     /** Cuánto subir los controles (créditos) si una hoja tapa la parte de abajo */
     controlsBottom?: string;
+    /** "nav": línea sólida tipo navegador; "dashed": punteada */
+    routeVariant?: 'dashed' | 'nav';
+    /** Si se da, el mapa se mantiene centrado en este punto (modo navegación) */
+    follow?: LatLng | null;
+    /** Los pines de recoger/entregar se pueden arrastrar */
+    editablePlaces?: boolean;
   }>(),
   {
     zoom: appConfig.map.defaultZoom,
@@ -27,12 +33,18 @@ const props = withDefaults(
     dropoff: null,
     route: null,
     controlsBottom: '0px',
+    routeVariant: 'dashed',
+    follow: null,
+    editablePlaces: false,
   }
 );
 
 const emit = defineEmits<{
   'select-driver': [id: string];
   'map-click': [point: LatLng];
+  /** El usuario movió el mapa con el dedo (para dejar de seguir) */
+  'user-move': [];
+  'place-drag': [kind: 'pickup' | 'dropoff', point: LatLng];
 }>();
 
 const el = ref<HTMLDivElement | null>(null);
@@ -43,6 +55,7 @@ let meMarker: L.Marker | null = null;
 let pickupMarker: L.Marker | null = null;
 let dropoffMarker: L.Marker | null = null;
 let routeLine: L.Polyline | null = null;
+let routeCasing: L.Polyline | null = null;
 let resizeObserver: ResizeObserver | null = null;
 const driverMarkers = new Map<string, { marker: L.Marker; key: string }>();
 
@@ -109,18 +122,29 @@ function syncMe() {
   );
 }
 
+function placeMarker(kind: 'pickup' | 'dropoff', point: LatLng) {
+  const marker = L.marker(ll(point), {
+    icon:
+      kind === 'pickup'
+        ? placeIcon('🏪', '#2563EB')
+        : placeIcon('🏠', '#FF5A1F'),
+    interactive: props.editablePlaces,
+    draggable: props.editablePlaces,
+    zIndexOffset: 500,
+  });
+  marker.on('dragend', () => {
+    const p = marker.getLatLng();
+    emit('place-drag', kind, { lat: p.lat, lng: p.lng });
+  });
+  return marker;
+}
+
 function syncPlaces() {
   pickupMarker = syncSingle(pickupMarker, props.pickup, () =>
-    L.marker(ll(props.pickup!), {
-      icon: placeIcon('🏪', '#2563EB'),
-      interactive: false,
-    })
+    placeMarker('pickup', props.pickup!)
   );
   dropoffMarker = syncSingle(dropoffMarker, props.dropoff, () =>
-    L.marker(ll(props.dropoff!), {
-      icon: placeIcon('🏠', '#FF5A1F'),
-      interactive: false,
-    })
+    placeMarker('dropoff', props.dropoff!)
   );
 }
 
@@ -132,9 +156,33 @@ function syncRoute() {
     props.route && props.route.length > 1 ? props.route.map(ll) : null;
   if (!path) {
     routeLine?.remove();
-    routeLine = null;
-  } else if (routeLine) {
+    routeCasing?.remove();
+    routeLine = routeCasing = null;
+    return;
+  }
+  if (routeLine) {
     routeLine.setLatLngs(path);
+    routeCasing?.setLatLngs(path);
+    return;
+  }
+  if (props.routeVariant === 'nav') {
+    // Borde oscuro + línea azul, como los navegadores
+    routeCasing = L.polyline(path, {
+      color: '#1E3A8A',
+      weight: 10,
+      opacity: 0.9,
+      lineCap: 'round',
+      lineJoin: 'round',
+      interactive: false,
+    }).addTo(map);
+    routeLine = L.polyline(path, {
+      color: '#3B82F6',
+      weight: 6,
+      opacity: 1,
+      lineCap: 'round',
+      lineJoin: 'round',
+      interactive: false,
+    }).addTo(map);
   } else {
     routeLine = L.polyline(path, {
       color: '#FF5A1F',
@@ -142,7 +190,14 @@ function syncRoute() {
       opacity: 0.85,
       lineCap: 'round',
       dashArray: '1 9',
+      interactive: false,
     }).addTo(map);
+  }
+}
+
+function syncFollow() {
+  if (map && props.follow) {
+    map.panTo(ll(props.follow), { animate: true, duration: 0.8 });
   }
 }
 
@@ -162,6 +217,7 @@ onMounted(() => {
   map.on('click', (e: L.LeafletMouseEvent) =>
     emit('map-click', { lat: e.latlng.lat, lng: e.latlng.lng })
   );
+  map.on('dragstart', () => emit('user-move'));
   // Evita que los marcadores "se deslicen" al hacer zoom
   map.on('zoomstart', () => el.value?.classList.add('no-marker-anim'));
   map.on('zoomend', () =>
@@ -189,7 +245,7 @@ onBeforeUnmount(() => {
   map = null;
   driverMarkers.clear();
   meMarker = pickupMarker = dropoffMarker = null;
-  routeLine = null;
+  routeLine = routeCasing = null;
 });
 
 watch(() => props.drivers, syncDrivers, { deep: true });
@@ -197,6 +253,7 @@ watch(() => props.selectedId, syncDrivers);
 watch(() => props.me, syncMe, { deep: true });
 watch(() => [props.pickup, props.dropoff], syncPlaces, { deep: true });
 watch(() => props.route, syncRoute);
+watch(() => props.follow, syncFollow, { deep: true });
 
 function fitPoints(points: (LatLng | null | undefined)[], bottomPad = 60) {
   const pts = points.filter((p): p is LatLng => !!p);

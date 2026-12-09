@@ -29,10 +29,13 @@ export class LiveDrivers {
   private persistedAt = new Map<string, number>();
   /** driverId -> id del pedido activo */
   readonly activeOrder = new Map<string, string>();
+  /** driverId -> jefe de grupo al que pertenece */
+  private groups = new Map<string, string | null>();
   dirty = true;
 
   async update(user: UserSession, lat: number, lng: number, online: boolean) {
     const now = Date.now();
+    this.groups.set(user.id, user.adminId ?? null);
     let d = this.drivers.get(user.id);
     if (!d) {
       const stats = await driverStats(user.id);
@@ -112,6 +115,19 @@ export class LiveDrivers {
         this.remove(id);
       }
     }
+  }
+
+  /** Última posición conocida (aunque se haya puesto "desconectado") */
+  position(id: string) {
+    const d = this.drivers.get(id);
+    return d ? { lat: d.lat, lng: d.lng } : null;
+  }
+
+  /** Repartidores de un grupo que pueden tomar un pedido ahora (conectados y libres) */
+  availableInGroup(adminId: string): Driver[] {
+    return [...this.drivers.values()].filter(
+      (d) => this.groups.get(d.id) === adminId && this.isAvailable(d.id)
+    );
   }
 
   list(): Driver[] {

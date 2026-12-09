@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
+import AssignCard from '@/components/admin/AssignCard.vue';
 import GroupDriverRow from '@/components/admin/GroupDriverRow.vue';
 import BottomNav from '@/components/layout/BottomNav.vue';
 import MapView from '@/components/map/MapView.vue';
@@ -9,7 +10,7 @@ import AppButton from '@/components/ui/AppButton.vue';
 import { appConfig } from '@/config/app.config';
 import { useAdminStore, useRealtimeStore, useSessionStore } from '@/store';
 import { firstName, formatMoney, isToday } from '@/utils/format';
-import { isActive } from '@/utils/order';
+import { isActive, needsDriver } from '@/utils/order';
 
 const session = useSessionStore();
 const rt = useRealtimeStore();
@@ -19,8 +20,29 @@ const router = useRouter();
 const mapRef = ref<InstanceType<typeof MapView> | null>(null);
 const selectedId = ref<string | null>(null);
 
+const toAssign = computed(() =>
+  rt.orders.filter(needsDriver).sort((a, b) => a.createdAt - b.createdAt)
+);
 const activeOrders = computed(() =>
-  rt.orders.filter(isActive).sort((a, b) => b.createdAt - a.createdAt)
+  rt.orders
+    .filter((o) => isActive(o) && !needsDriver(o))
+    .sort((a, b) => b.createdAt - a.createdAt)
+);
+
+// ---- Link para clientes ----
+const portalUrl = computed(() =>
+  admin.portal ? `${window.location.origin}/${admin.portal.slug}` : ''
+);
+const copied = ref(false);
+async function copyLink() {
+  await navigator.clipboard?.writeText(portalUrl.value).catch(() => undefined);
+  copied.value = true;
+  window.setTimeout(() => (copied.value = false), 2000);
+}
+const shareText = computed(() =>
+  encodeURIComponent(
+    `¡Hola! Haz tu pedido aquí y síguelo en tiempo real: ${portalUrl.value}`
+  )
 );
 const deliveredToday = computed(() =>
   rt.orders.filter((o) => o.status === 'delivered' && isToday(o.updatedAt))
@@ -32,7 +54,10 @@ const stats = computed(() => {
       label: 'En línea',
       value: `${list.filter((d) => d.state === 'online' || d.state === 'busy').length}/${list.length}`,
     },
-    { label: 'Pedidos activos', value: String(activeOrders.value.length) },
+    {
+      label: 'Pedidos activos',
+      value: String(activeOrders.value.length + toAssign.value.length),
+    },
     { label: 'Entregas hoy', value: String(deliveredToday.value.length) },
     {
       label: 'Envíos hoy',
@@ -133,6 +158,42 @@ function logout() {
             Salir
           </button>
         </div>
+
+        <div v-if="admin.portal" class="card space-y-2 px-4 py-3">
+          <div
+            class="text-xs font-semibold uppercase tracking-wide text-ink-mute"
+          >
+            Link para tus clientes · {{ admin.portal.name }}
+          </div>
+          <a
+            :href="portalUrl"
+            target="_blank"
+            rel="noopener"
+            class="block truncate font-semibold text-primary"
+            >{{ portalUrl }}</a
+          >
+          <div class="grid grid-cols-2 gap-2">
+            <AppButton variant="ghost" size="sm" @click="copyLink">
+              {{ copied ? '✓ Copiado' : 'Copiar link' }}
+            </AppButton>
+            <a
+              :href="`https://wa.me/?text=${shareText}`"
+              target="_blank"
+              rel="noopener"
+              class="inline-flex h-9 items-center justify-center rounded-xl bg-success px-3 text-sm font-semibold text-white"
+              >💬 WhatsApp</a
+            >
+          </div>
+        </div>
+
+        <section v-if="toAssign.length">
+          <h2 class="mb-2 text-sm font-bold uppercase tracking-wide text-alert">
+            Buscando repartidor ({{ toAssign.length }})
+          </h2>
+          <div class="space-y-2.5">
+            <AssignCard v-for="o in toAssign" :key="o.id" :order="o" />
+          </div>
+        </section>
 
         <div class="grid grid-cols-2 gap-2">
           <div v-for="s in stats" :key="s.label" class="card px-3.5 py-3">
