@@ -1,4 +1,4 @@
-export type Role = 'client' | 'driver';
+export type Role = 'client' | 'driver' | 'admin';
 
 export interface LatLng {
   lat: number;
@@ -13,7 +13,25 @@ export interface UserSession {
   id: string;
   name: string;
   role: Role;
+  phone: string;
   vehicle?: string;
+  /** Repartidores: el administrador (jefe de grupo) al que pertenecen */
+  adminId?: string | null;
+}
+
+/** Repartidor visto por su administrador */
+export interface GroupDriver {
+  id: string;
+  name: string;
+  phone: string;
+  vehicle: string;
+  active: boolean;
+  createdAt: number;
+  lastPosition: (LatLng & { at: number }) | null;
+  trips: number;
+  rating: number;
+  earnings: number;
+  activeOrderId: string | null;
 }
 
 export interface Driver extends LatLng {
@@ -55,6 +73,8 @@ export interface Order {
   driverName: string;
   driverVehicle: string;
   driverIsBot: boolean;
+  /** Administrador del grupo del repartidor (null en pedidos a repartidores simulados) */
+  adminId: string | null;
   category: OrderCategory;
   description: string;
   pickup: Place | null;

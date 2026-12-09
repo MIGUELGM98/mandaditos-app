@@ -13,7 +13,6 @@ import type {
   Driver,
   NewOrderInput,
   Order,
-  Role,
   UserSession,
 } from '@/types';
 import { orderCode, uid } from '@/utils/format';
@@ -37,22 +36,49 @@ const empty = (): BackendSnapshot => ({
   messages: [],
 });
 
-/** Registro: crea el usuario en el servidor y regresa su token */
-export async function createSession(
-  name: string,
-  role: Role,
-  vehicle?: string
-): Promise<{ user: UserSession; token: string }> {
-  const res = await fetch('/api/session', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, role, vehicle }),
-  });
-  if (!res.ok) {
-    throw new Error('No se pudo crear la sesión');
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message);
   }
-  return res.json();
 }
+
+/** Llamada a la API REST; con token manda "Authorization: Bearer" */
+export async function api<T>(
+  path: string,
+  options: { method?: string; body?: unknown; token?: string | null } = {}
+): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`/api${path}`, {
+      method: options.method ?? (options.body ? 'POST' : 'GET'),
+      headers: {
+        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
+      },
+      body: options.body ? JSON.stringify(options.body) : undefined,
+    });
+  } catch {
+    throw new ApiError('No se pudo conectar con el servidor', 0);
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new ApiError(data.error ?? 'Error del servidor', res.status);
+  }
+  return data as T;
+}
+
+type AuthResponse = { user: UserSession; token: string };
+
+export const authApi = {
+  login: (phone: string, password: string) =>
+    api<AuthResponse>('/auth/login', { body: { phone, password } }),
+  register: (name: string, phone: string, password: string) =>
+    api<AuthResponse>('/auth/register', { body: { name, phone, password } }),
+  logout: (token: string) => api('/auth/logout', { method: 'POST', token }),
+};
 
 class RealtimeBackend {
   private state: BackendSnapshot = empty();
@@ -65,17 +91,24 @@ class RealtimeBackend {
   onUnauthorized: (() => void) | null = null;
 
   // ---------- conexión ----------
-  connect(userId: string, token: string) {
+  connect(token: string) {
     this.disconnect();
     this.status.value = 'connecting';
     const socket = io({
-      auth: { userId, token },
+      auth: { token },
       transports: ['websocket', 'polling'],
     });
     this.socket = socket;
 
     socket.on('connect', () => (this.status.value = 'online'));
-    socket.on('disconnect', () => (this.status.value = 'offline'));
+    socket.on('disconnect', (reason) => {
+      this.status.value = 'offline';
+      // Si el servidor cerró la conexión (cuenta desactivada, contraseña cambiada…)
+      // Socket.IO no reintenta solo: reintentar para que valide la sesión de nuevo
+      if (reason === 'io server disconnect') {
+        socket.connect();
+      }
+    });
     socket.on('connect_error', (err) => {
       this.status.value = 'offline';
       if (err.message === 'unauthorized') {
@@ -153,28 +186,38 @@ class RealtimeBackend {
     }
   }
 
+  /** Manda al servidor; resuelve true si lo aceptó (y aplica su versión del pedido) */
   private send(
     event: string,
     payload: unknown,
     onFail?: (ack: Ack & { ok: false }) => void
-  ) {
-    if (!this.socket) {
-      this.fail('Sin conexión con el servidor');
-      return;
-    }
-    this.socket
-      .timeout(10000)
-      .emit(event, payload, (err: Error | null, ack?: Ack) => {
-        if (err || !ack) {
-          this.fail('El servidor no respondió, intenta de nuevo');
-          onFail?.({ ok: false, error: 'timeout' });
-        } else if (!ack.ok) {
-          this.fail(ack.error);
-          onFail?.(ack);
-        } else if (ack.order) {
-          this.putOrder(ack.order);
-        }
-      });
+  ): Promise<boolean> {
+    return new Promise((resolve) => {
+      if (!this.socket) {
+        this.fail('Sin conexión con el servidor');
+        onFail?.({ ok: false, error: 'offline' });
+        resolve(false);
+        return;
+      }
+      this.socket
+        .timeout(10000)
+        .emit(event, payload, (err: Error | null, ack?: Ack) => {
+          if (err || !ack) {
+            this.fail('El servidor no respondió, intenta de nuevo');
+            onFail?.({ ok: false, error: 'timeout' });
+            resolve(false);
+          } else if (!ack.ok) {
+            this.fail(ack.error);
+            onFail?.(ack);
+            resolve(false);
+          } else {
+            if (ack.order) {
+              this.putOrder(ack.order);
+            }
+            resolve(true);
+          }
+        });
+    });
   }
 
   // ---------- interfaz que usa la app ----------
@@ -213,6 +256,7 @@ class RealtimeBackend {
       id: uid(),
       code: orderCode(),
       status: 'pending',
+      adminId: null,
       history: [{ status: 'pending', at: now }],
       route: null,
       rating: null,
@@ -252,6 +296,11 @@ class RealtimeBackend {
         this.putOrder(current);
       }
     });
+  }
+
+  /** Administrador: pasar el pedido a otro repartidor de su grupo */
+  assignOrder(id: string, driverId: string): Promise<boolean> {
+    return this.send('order:assign', { id, driverId });
   }
 
   sendMessage(

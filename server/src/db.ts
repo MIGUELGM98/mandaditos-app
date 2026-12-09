@@ -79,5 +79,27 @@ export async function migrate() {
       created_at  bigint not null
     );
     create index if not exists messages_order_idx on messages (order_id, created_at);
+
+    -- v2: cuentas con teléfono + contraseña, roles y grupos de repartidores
+    alter table users add column if not exists phone text;
+    alter table users add column if not exists password_hash text;
+    alter table users add column if not exists admin_id text references users(id);
+    alter table users add column if not exists active boolean not null default true;
+    alter table users alter column token_hash drop not null;
+    create unique index if not exists users_phone_idx on users (phone) where phone is not null;
+    create index if not exists users_admin_idx on users (admin_id);
+    alter table users drop constraint if exists users_role_check;
+    alter table users add constraint users_role_check check (role in ('client', 'driver', 'admin'));
+
+    create table if not exists sessions (
+      token_hash    text primary key,
+      user_id       text not null references users(id) on delete cascade,
+      created_at    bigint not null,
+      last_used_at  bigint not null
+    );
+    create index if not exists sessions_user_idx on sessions (user_id);
+
+    alter table orders add column if not exists admin_id text;
+    create index if not exists orders_admin_idx on orders (admin_id, created_at desc);
   `);
 }

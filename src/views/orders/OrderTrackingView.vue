@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import MapView from '@/components/map/MapView.vue';
 import OrderSummary from '@/components/orders/OrderSummary.vue';
@@ -10,17 +10,29 @@ import StarRating from '@/components/ui/StarRating.vue';
 import StatusBadge from '@/components/ui/StatusBadge.vue';
 import { appConfig } from '@/config/app.config';
 import { backend } from '@/services/backend.service';
-import { useDriverStore, useRealtimeStore, useSessionStore } from '@/store';
+import {
+  useAdminStore,
+  useDriverStore,
+  useRealtimeStore,
+  useSessionStore,
+} from '@/store';
 import type { LatLng } from '@/types';
 import { colorFor, firstName } from '@/utils/format';
 import { distanceM, formatDistance, formatEta } from '@/utils/geo';
-import { clientHeadline, driverHeadline, isActive } from '@/utils/order';
+import {
+  adminHeadline,
+  clientHeadline,
+  driverHeadline,
+  isActive,
+} from '@/utils/order';
 
 const route = useRoute();
 const router = useRouter();
 const session = useSessionStore();
 const rt = useRealtimeStore();
 const driverStore = useDriverStore();
+const adminStore = useAdminStore();
+const asAdmin = computed(() => session.isAdmin);
 
 const mapRef = ref<InstanceType<typeof MapView> | null>(null);
 const order = computed(() => rt.orderById(String(route.params.id)));
@@ -84,21 +96,83 @@ const arrived = computed(
   () => legDistance.value !== null && legDistance.value < 80
 );
 
-const headline = computed(() =>
-  order.value
-    ? asDriver.value
-      ? driverHeadline(order.value)
-      : clientHeadline(order.value)
-    : ''
-);
-const other = computed(() => {
+const headline = computed(() => {
   const o = order.value;
   if (!o) {
-    return null;
+    return '';
   }
-  return asDriver.value
-    ? { id: o.clientId, name: o.clientName, sub: 'Cliente' }
-    : { id: o.driverId, name: o.driverName, sub: o.driverVehicle };
+  return asAdmin.value
+    ? adminHeadline(o)
+    : asDriver.value
+      ? driverHeadline(o)
+      : clientHeadline(o);
+});
+
+/** Con quién habla cada rol (el jefe ve a los dos) */
+const contacts = computed(() => {
+  const o = order.value;
+  if (!o) {
+    return [];
+  }
+  const client = {
+    id: o.clientId,
+    name: o.clientName,
+    sub: 'Cliente',
+    moto: false,
+  };
+  const driver = {
+    id: o.driverId,
+    name: o.driverName,
+    sub: o.driverVehicle,
+    moto: true,
+  };
+  if (asAdmin.value) {
+    return [driver, client];
+  }
+  return [asDriver.value ? client : driver];
+});
+
+// ---- Jefe de grupo: reasignar ----
+const reassignTo = ref('');
+const assigning = ref(false);
+const canReassign = computed(
+  () =>
+    asAdmin.value &&
+    !!order.value &&
+    !order.value.driverIsBot &&
+    ['pending', 'accepted', 'rejected'].includes(order.value.status)
+);
+const reassignOptions = computed(() =>
+  adminStore.monitored.filter(
+    (d) => d.active && d.id !== order.value?.driverId && d.state !== 'busy'
+  )
+);
+
+async function reassign() {
+  if (!order.value || !reassignTo.value) {
+    return;
+  }
+  assigning.value = true;
+  const ok = await backend.assignOrder(order.value.id, reassignTo.value);
+  assigning.value = false;
+  if (ok) {
+    reassignTo.value = '';
+  }
+}
+
+function adminAdvance(status: 'delivering' | 'delivered') {
+  if (order.value) {
+    backend.updateOrder(
+      order.value.id,
+      status === 'delivered' ? { status, route: null } : { status }
+    );
+  }
+}
+
+onMounted(() => {
+  if (asAdmin.value && !adminStore.loaded) {
+    adminStore.refresh();
+  }
 });
 const unread = computed(() =>
   order.value && session.user
@@ -169,7 +243,7 @@ async function accept() {
       <MapView
         ref="mapRef"
         :center="order.dropoff"
-        :me="asDriver ? null : session.location"
+        :me="asDriver || asAdmin ? null : session.location"
         :drivers="driverMarker"
         :pickup="order.pickup"
         :dropoff="order.dropoff"
@@ -180,7 +254,7 @@ async function accept() {
         type="button"
         class="fab absolute left-3 top-3 z-[500]"
         aria-label="Regresar"
-        @click="router.push(asDriver ? '/driver' : '/client')"
+        @click="router.push(session.homeRoute)"
       >
         ←
       </button>
@@ -219,25 +293,24 @@ async function accept() {
 
       <!-- Contacto -->
       <div
-        v-if="other"
-        class="mt-4 flex items-center gap-3 rounded-2xl bg-surface p-3"
+        v-for="(c, i) in contacts"
+        :key="c.id"
+        class="mt-3 flex items-center gap-3 rounded-2xl bg-surface p-3"
+        :class="i === 0 && 'mt-4'"
       >
-        <AppAvatar
-          :name="other.name"
-          :color="colorFor(other.id)"
-          :moto="!asDriver"
-        />
+        <AppAvatar :name="c.name" :color="colorFor(c.id)" :moto="c.moto" />
         <div class="min-w-0 flex-1">
-          <div class="truncate font-semibold">{{ other.name }}</div>
-          <div class="truncate text-xs text-ink-soft">{{ other.sub }}</div>
+          <div class="truncate font-semibold">{{ c.name }}</div>
+          <div class="truncate text-xs text-ink-soft">{{ c.sub }}</div>
         </div>
         <RouterLink
+          v-if="i === 0"
           :to="`/orders/${order.id}/chat`"
           class="relative flex h-11 items-center gap-1.5 rounded-xl bg-white px-3.5 text-sm font-semibold shadow-card"
         >
           💬 Chat
           <span
-            v-if="unread"
+            v-if="unread && !asAdmin"
             class="absolute -right-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1 text-[11px] text-white"
             >{{ unread }}</span
           >
@@ -292,6 +365,66 @@ async function accept() {
           >
             Modo simulado: tu moto avanza sola por la ruta. Cámbialo a GPS en el
             inicio.
+          </p>
+        </template>
+
+        <template v-else-if="asAdmin">
+          <div
+            v-if="canReassign"
+            class="space-y-2 rounded-2xl border border-gray-200 p-3"
+          >
+            <label class="label" for="reassign">
+              {{
+                order.status === 'rejected'
+                  ? 'Pasar el pedido a otro repartidor'
+                  : 'Reasignar a otro repartidor'
+              }}
+            </label>
+            <select id="reassign" v-model="reassignTo" class="input">
+              <option value="" disabled>Elige repartidor…</option>
+              <option v-for="d in reassignOptions" :key="d.id" :value="d.id">
+                {{ d.name }} ·
+                {{ d.state === 'online' ? 'disponible' : 'desconectado' }}
+              </option>
+            </select>
+            <AppButton
+              block
+              :disabled="!reassignTo"
+              :loading="assigning"
+              @click="reassign"
+            >
+              Reasignar
+            </AppButton>
+            <p v-if="!reassignOptions.length" class="text-xs text-ink-mute">
+              No hay otros repartidores libres en tu grupo.
+            </p>
+          </div>
+          <AppButton
+            v-if="order.status === 'accepted'"
+            variant="ghost"
+            block
+            @click="adminAdvance('delivering')"
+          >
+            Marcar que ya tiene el pedido
+          </AppButton>
+          <AppButton
+            v-if="order.status === 'delivering'"
+            variant="success"
+            block
+            @click="adminAdvance('delivered')"
+          >
+            Marcar como entregado
+          </AppButton>
+          <AppButton
+            v-if="isActive(order)"
+            variant="danger"
+            block
+            @click="cancel"
+          >
+            Cancelar pedido
+          </AppButton>
+          <p class="text-center text-xs text-ink-mute">
+            Vista de jefe de grupo
           </p>
         </template>
 

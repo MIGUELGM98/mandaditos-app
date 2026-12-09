@@ -65,3 +65,26 @@ export function escapeHtml(s: string): string {
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 }
+
+/** 6641234567 -> 664 123 4567 */
+export function formatPhone(phone: string): string {
+  const d = phone.replace(/\D/g, '');
+  return d.length === 10
+    ? `${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6)}`
+    : phone;
+}
+
+/** Contraseña fácil de dictar: 3 letras + 5 números, sin caracteres confusos */
+export function friendlyPassword(): string {
+  const letters = 'abcdefghjkmnpqrstuvwxyz';
+  const pick = (chars: string) =>
+    chars[Math.floor(Math.random() * chars.length)];
+  let out = '';
+  for (let i = 0; i < 3; i++) {
+    out += pick(letters);
+  }
+  for (let i = 0; i < 5; i++) {
+    out += pick('23456789');
+  }
+  return out;
+}

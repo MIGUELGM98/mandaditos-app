@@ -1,12 +1,18 @@
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import { appConfig } from '@/config/app.config';
-import { createSession } from '@/services/backend.service';
+import { authApi } from '@/services/backend.service';
 import type { LatLng, Role, UserSession } from '@/types';
 
+const HOME: Record<Role, string> = {
+  client: '/client',
+  driver: '/driver',
+  admin: '/admin',
+};
+
 /**
- * Sesión por pestaña (sessionStorage): así puedes tener una pestaña como
- * cliente y otra como repartidor en el mismo navegador.
+ * Sesión por pestaña (sessionStorage): así puedes tener una pestaña con una
+ * cuenta y otra pestaña con otra en el mismo navegador.
  */
 export const useSessionStore = defineStore(
   'session',
@@ -19,18 +25,30 @@ export const useSessionStore = defineStore(
 
     const isClient = computed(() => user.value?.role === 'client');
     const isDriver = computed(() => user.value?.role === 'driver');
+    const isAdmin = computed(() => user.value?.role === 'admin');
     const homeRoute = computed(() =>
-      user.value?.role === 'driver' ? '/driver' : '/client'
+      user.value ? HOME[user.value.role] : '/'
     );
 
-    /** Crea la sesión en el servidor (el token identifica a esta pestaña) */
-    async function login(name: string, role: Role, vehicle?: string) {
-      const res = await createSession(name.trim(), role, vehicle?.trim());
+    function setSession(res: { user: UserSession; token: string }) {
       token.value = res.token;
       user.value = res.user;
+      lastRead.value = {};
+    }
+
+    async function login(phone: string, password: string) {
+      setSession(await authApi.login(phone, password));
+    }
+
+    /** Solo clientes: repartidores y administradores reciben su cuenta */
+    async function register(name: string, phone: string, password: string) {
+      setSession(await authApi.register(name, phone, password));
     }
 
     function logout() {
+      if (token.value) {
+        authApi.logout(token.value).catch(() => undefined);
+      }
       user.value = null;
       token.value = null;
       lastRead.value = {};
@@ -77,8 +95,10 @@ export const useSessionStore = defineStore(
       lastRead,
       isClient,
       isDriver,
+      isAdmin,
       homeRoute,
       login,
+      register,
       logout,
       locate,
       markRead,

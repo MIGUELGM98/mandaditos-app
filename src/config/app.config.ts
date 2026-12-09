@@ -11,10 +11,10 @@ const num = (value: string | undefined, fallback: number): number => {
 export const appConfig = {
   appName: 'Mandaditos',
   city: {
-    name: env.VITE_CITY_NAME || 'Ciudad de México',
+    name: env.VITE_CITY_NAME || 'Ciudad Mante',
     center: {
-      lat: num(env.VITE_CITY_LAT, 19.4326),
-      lng: num(env.VITE_CITY_LNG, -99.1332),
+      lat: num(env.VITE_CITY_LAT, 22.7418),
+      lng: num(env.VITE_CITY_LNG, -98.9711),
     },
   },
   currency: 'MXN',

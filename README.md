@@ -19,22 +19,42 @@ ubicación, se usa tu ubicación real. `VITE_BOT_COUNT=0` apaga los repartidores
 
 Probar la conexión a la base: `npm --prefix server run db:check` (crea las tablas si no existen).
 
+## Roles y cuentas
+
+Todos entran con **teléfono (10 dígitos) y contraseña**.
+
+| Rol                       | Cómo obtiene su cuenta                         | Qué puede hacer                                                                                                                                                                                                          |
+| ------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Cliente**               | Se registra solo en "Crear cuenta"             | Buscar repartidores cercanos, pedir, seguir su pedido, chatear, calificar                                                                                                                                                |
+| **Repartidor**            | Se la crea su **jefe de grupo** desde el panel | Recibir solicitudes, aceptar/rechazar, avanzar la entrega, chatear                                                                                                                                                       |
+| **Jefe de grupo (admin)** | Se crea con un comando (solo el dueño)         | Ver a sus repartidores en el mapa en vivo, darlos de alta, editarlos, cambiar su contraseña, desactivarlos; ver los pedidos de su grupo, reasignarlos, cancelarlos o marcarlos entregados; leer los chats (sin escribir) |
+
+Cada jefe solo ve **su** grupo. El servidor valida todos los permisos (no basta con ocultar botones).
+
+### Crear un jefe de grupo
+
+```bash
+# server/.env debe apuntar a la base (DATABASE_PUBLIC_URL de Railway para la de producción)
+npm --prefix server run create-admin -- --name "Juan Pérez" --phone 6641234567
+# Sin --password genera una y la muestra una sola vez. Con --password elige una (mín. 8 caracteres).
+```
+
 ## Probar el flujo en tiempo real
 
-1. Navegador/celular 1 → entra como **cliente**.
-2. Navegador/celular 2 → entra como **repartidor** (aparece en el mapa del cliente marcado **EN VIVO**).
-3. El cliente elige al repartidor → llena el mandado → _Enviar solicitud_.
-4. El repartidor recibe la solicitud → _Aceptar_ → _Ya tengo el pedido_ → _Marcar como entregado_.
-5. El cliente sigue la moto en el mapa, chatea y califica al final.
+1. Crea un jefe de grupo con el comando de arriba y entra con él: **+ Agregar** repartidor.
+2. En otro navegador entra con el teléfono y contraseña del repartidor.
+3. En otro navegador crea una cuenta de cliente y pídele al repartidor marcado **EN VIVO**.
+4. El repartidor acepta (o rechaza: el jefe puede reasignarlo a otro de su grupo).
 
-Los repartidores simulados aceptan (o a veces rechazan), recorren calles reales y contestan el chat; corren en el
-navegador del cliente y sus pedidos también se guardan en la base.
+Los repartidores simulados (bots) siguen disponibles para demos; `VITE_BOT_COUNT=0` los apaga.
 
 ## Servidor (`server/`)
 
-Express + Socket.IO + PostgreSQL. Crea las tablas al arrancar (`users`, `orders`, `messages`, `driver_positions`).
+Express + Socket.IO + PostgreSQL. Crea y actualiza las tablas al arrancar (`users`, `sessions`, `orders`, `messages`, `driver_positions`).
 
-- `POST /api/session` crea el usuario y regresa un token; el socket se autentica con ese token.
+- `POST /api/auth/register` (solo clientes), `POST /api/auth/login`, `POST /api/auth/logout`: contraseñas con scrypt,
+  sesiones con token (tabla `sessions`), límite de intentos de inicio de sesión.
+- `/api/admin/drivers` (GET, POST, PATCH): el jefe maneja a los repartidores de su grupo.
 - Cada usuario solo recibe sus pedidos y mensajes; la lista de repartidores en vivo se manda a todos cada segundo.
 - El servidor valida los cambios de estado (quién puede aceptar, cancelar, entregar o calificar).
 - En producción el mismo servidor entrega la app compilada (`dist/`): un solo servicio en Railway.
@@ -61,7 +81,8 @@ Luego _Settings → Networking → Generate Domain_ para tener la URL pública.
 
 ## Límites del prototipo / siguientes pasos
 
-- Registro ligero (nombre + rol, token por sesión): sin contraseñas, verificación de teléfono ni pagos en línea.
+- Sin verificación del teléfono por SMS ni recuperación de contraseña por el propio usuario (la cambia su jefe; los clientes aún no pueden).
+- Sin pagos en línea.
 - Los servidores públicos de OSM/OSRM/Nominatim son para demo; en producción usar un proveedor con plan
   (Mapbox, MapTiler, Google, o OSRM propio).
 - Ideas: notificaciones push, foto del ticket en el chat, varios pedidos por repartidor, panel de administración.

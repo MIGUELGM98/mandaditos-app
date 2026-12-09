@@ -3,7 +3,7 @@ import { computed } from 'vue';
 
 const props = withDefaults(
   defineProps<{
-    variant?: 'primary' | 'secondary' | 'ghost' | 'danger' | 'success';
+    variant?: 'primary' | 'secondary' | 'ghost' | 'danger' | 'success' | 'dark';
     size?: 'md' | 'lg' | 'sm';
     block?: boolean;
     loading?: boolean;
@@ -28,6 +28,7 @@ const classes = computed(() => [
     ghost: 'bg-white text-ink border border-gray-200 hover:bg-gray-50',
     danger: 'bg-white text-alert border border-red-200 hover:bg-red-50',
     success: 'bg-success text-white hover:bg-green-700',
+    dark: 'bg-ink text-white hover:bg-slate-700',
   }[props.variant],
   {
     sm: 'h-9 px-3 text-sm',
