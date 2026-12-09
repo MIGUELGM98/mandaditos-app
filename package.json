@@ -1,0 +1,53 @@
+{
+  "name": "mandaditos-app",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Prototipo: app para pedir mandados y entregas a repartidores en moto cercanos",
+  "scripts": {
+    "dev": "node check-node-version.js && vite",
+    "dev:server": "npm --prefix server run dev",
+    "dev:all": "run-p dev dev:server",
+    "dev:host": "node check-node-version.js && vite --host",
+    "build": "run-p type-check build-only",
+    "preview": "vite preview",
+    "build-only": "vite build",
+    "type-check": "vue-tsc --noEmit",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "lint": "oxlint",
+    "lint:fix": "oxlint --fix",
+    "start": "npm --prefix server start",
+    "postinstall": "npm --prefix server install"
+  },
+  "dependencies": {
+    "@vee-validate/zod": "^4.15.1",
+    "dayjs": "^1.11.19",
+    "leaflet": "^1.9.4",
+    "pinia": "^2.2.4",
+    "pinia-plugin-persistedstate": "4.2.0",
+    "reka-ui": "^2.9.0",
+    "socket.io-client": "^4.8.4",
+    "vee-validate": "^4.15.0",
+    "vue": "^3.5.29",
+    "vue-router": "^4.5.0",
+    "zod": "^3.24.3"
+  },
+  "devDependencies": {
+    "@types/leaflet": "^1.9.20",
+    "@types/node": "^25.3.5",
+    "@vitejs/plugin-vue": "^5.2.4",
+    "autoprefixer": "^10.4.27",
+    "npm-run-all": "^4.1.5",
+    "oxfmt": "^0.48.0",
+    "oxlint": "^1.63.0",
+    "postcss": "^8.5.8",
+    "tailwindcss": "^3.4.13",
+    "typescript": "^5.9.3",
+    "vite": "^5.4.21",
+    "vue-tsc": "^2.2.10"
+  },
+  "engines": {
+    "node": ">=22.0.0",
+    "npm": ">=10.0.0"
+  }
+}

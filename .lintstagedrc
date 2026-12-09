@@ -1,0 +1,4 @@
+{
+  "*.{ts,js,vue,cjs,mjs,cts,mts}": ["oxlint --fix"],
+  "*.{ts,js,md,vue,cjs,mjs,cts,mts,json}": ["oxfmt"]
+}

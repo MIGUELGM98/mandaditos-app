@@ -1,0 +1,146 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+body {
+  @apply bg-ink text-ink antialiased;
+  font-family: 'Inter', system-ui, sans-serif;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+@layer components {
+  .card {
+    @apply rounded-card bg-white shadow-card;
+  }
+
+  .input {
+    @apply w-full rounded-xl border border-gray-200 bg-white px-3.5 py-3 text-[15px] text-ink placeholder:text-ink-mute focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20;
+  }
+
+  .label {
+    @apply mb-1.5 block text-sm font-semibold text-ink;
+  }
+
+  .field-error {
+    @apply mt-1 text-xs font-medium text-alert;
+  }
+
+  .chip {
+    @apply inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold;
+  }
+
+  .sheet {
+    @apply rounded-t-[24px] bg-white shadow-sheet;
+  }
+
+  .sheet-handle {
+    @apply mx-auto mb-3 mt-2 h-1.5 w-10 rounded-full bg-gray-200;
+  }
+
+  .fab {
+    @apply flex h-11 w-11 items-center justify-center rounded-full bg-white text-lg shadow-card active:scale-95;
+  }
+
+  .scroll-area {
+    @apply overflow-y-auto overscroll-contain;
+    scrollbar-width: none;
+  }
+  .scroll-area::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* ---------- Marcadores del mapa ---------- */
+.map-pin {
+  background: transparent;
+  border: none;
+}
+
+.leaflet-marker-icon.driver-icon {
+  transition: transform 1s linear;
+}
+.no-marker-anim .leaflet-marker-icon.driver-icon,
+.leaflet-zoom-anim .leaflet-marker-icon.driver-icon {
+  transition: none;
+}
+
+.moto-pin {
+  display: flex;
+  height: 40px;
+  width: 40px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  border: 3px solid var(--c);
+  background: #fff;
+  font-size: 20px;
+  box-shadow: 0 4px 10px rgba(16, 24, 40, 0.25);
+  transition: transform 0.2s ease;
+}
+.moto-pin.is-busy {
+  opacity: 0.55;
+  filter: grayscale(0.6);
+}
+.moto-pin.is-active {
+  transform: scale(1.2);
+  box-shadow:
+    0 0 0 6px color-mix(in srgb, var(--c) 30%, transparent),
+    0 6px 14px rgba(16, 24, 40, 0.3);
+}
+
+.me-dot {
+  height: 18px;
+  width: 18px;
+  border-radius: 9999px;
+  border: 3px solid #fff;
+  background: #2563eb;
+  box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.45);
+  animation: me-pulse 2s infinite;
+}
+@keyframes me-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.45);
+  }
+  70% {
+    box-shadow: 0 0 0 14px rgba(37, 99, 235, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(37, 99, 235, 0);
+  }
+}
+
+.place-pin {
+  position: relative;
+  display: flex;
+  height: 36px;
+  width: 36px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50% 50% 50% 0;
+  background: var(--c);
+  transform: rotate(-45deg);
+  box-shadow: 0 4px 10px rgba(16, 24, 40, 0.3);
+}
+.place-pin span {
+  transform: rotate(45deg);
+  font-size: 17px;
+}
+
+.leaflet-container {
+  font-family: 'Inter', system-ui, sans-serif;
+}
+.leaflet-bottom {
+  bottom: var(--controls-bottom, 0px);
+}
+.leaflet-control-attribution {
+  font-size: 9px !important;
+}
