@@ -16,6 +16,13 @@ const rt = useRealtimeStore();
 
 const order = computed(() => rt.orderById(String(route.params.id)));
 const asDriver = computed(() => order.value?.driverId === session.user?.id);
+/** El jefe de grupo lee el chat pero no escribe */
+const readOnly = computed(() => session.isAdmin);
+/** De qué lado va cada burbuja: lo mío a la derecha (al jefe: el repartidor a la derecha) */
+const isRight = (senderId: string) =>
+  readOnly.value
+    ? senderId === order.value?.driverId
+    : senderId === session.user?.id;
 const messages = computed(() =>
   order.value ? rt.messagesFor(order.value.id) : []
 );
@@ -116,26 +123,23 @@ onMounted(() => {
           v-for="m in messages"
           :key="m.id"
           class="flex"
-          :class="
-            m.senderId === session.user?.id ? 'justify-end' : 'justify-start'
-          "
+          :class="isRight(m.senderId) ? 'justify-end' : 'justify-start'"
         >
           <div
             class="max-w-[78%] rounded-2xl px-3.5 py-2 text-[15px] shadow-sm"
             :class="
-              m.senderId === session.user?.id
+              isRight(m.senderId)
                 ? 'rounded-br-md bg-primary text-white'
                 : 'rounded-bl-md bg-white text-ink'
             "
           >
+            <p v-if="readOnly" class="text-[11px] font-semibold opacity-75">
+              {{ m.senderName }}
+            </p>
             <p class="whitespace-pre-line break-words">{{ m.text }}</p>
             <p
               class="mt-0.5 text-right text-[10px]"
-              :class="
-                m.senderId === session.user?.id
-                  ? 'text-white/70'
-                  : 'text-ink-mute'
-              "
+              :class="isRight(m.senderId) ? 'text-white/70' : 'text-ink-mute'"
             >
               {{ formatTime(m.createdAt) }}
             </p>
@@ -149,7 +153,14 @@ onMounted(() => {
         </p>
       </div>
 
+      <p
+        v-if="readOnly"
+        class="shrink-0 border-t border-gray-100 bg-white px-4 py-3 text-center text-xs text-ink-mute"
+      >
+        👀 Vista de jefe de grupo: puedes leer la conversación, no escribir.
+      </p>
       <div
+        v-else
         class="shrink-0 border-t border-gray-100 bg-white px-3 pb-[max(env(safe-area-inset-bottom),10px)] pt-2"
       >
         <div class="scroll-area mb-2 flex gap-2 overflow-x-auto">

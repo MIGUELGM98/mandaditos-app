@@ -7,12 +7,18 @@ import { CATEGORY_META } from '@/utils/order';
 
 const props = defineProps<{
   order: Order;
-  asDriver: boolean;
+  mode: 'client' | 'driver' | 'admin';
   unread?: number;
 }>();
-const other = computed(() =>
-  props.asDriver ? props.order.clientName : props.order.driverName
-);
+const people = computed(() => {
+  const o = props.order;
+  if (props.mode === 'admin') {
+    return `🛵 ${o.driverName} → ${o.clientName}`;
+  }
+  return props.mode === 'driver'
+    ? `Cliente: ${o.clientName}`
+    : `Repartidor: ${o.driverName}`;
+});
 </script>
 
 <template>
@@ -33,7 +39,7 @@ const other = computed(() =>
         }}</span>
       </div>
       <div class="truncate text-xs text-ink-soft">
-        {{ asDriver ? 'Cliente' : 'Repartidor' }}: {{ other }} ·
+        {{ people }} ·
         {{ timeAgo(order.createdAt) }}
       </div>
       <div class="mt-1.5 flex items-center gap-2">

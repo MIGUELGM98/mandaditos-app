@@ -2,7 +2,12 @@ import { watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { backend } from '@/services/backend.service';
 import { BotEngine } from '@/simulation/bot-engine';
-import { useDriverStore, useRealtimeStore, useSessionStore } from '@/store';
+import {
+  useAdminStore,
+  useDriverStore,
+  useRealtimeStore,
+  useSessionStore,
+} from '@/store';
 import type { OrderStatus } from '@/types';
 import { firstName } from '@/utils/format';
 import { clientHeadline, CATEGORY_META } from '@/utils/order';
@@ -16,6 +21,7 @@ export function useAppRuntime() {
   const session = useSessionStore();
   const rt = useRealtimeStore();
   const driver = useDriverStore();
+  const adminStore = useAdminStore();
   const route = useRoute();
   const router = useRouter();
   const { toast } = useToast();
@@ -36,20 +42,22 @@ export function useAppRuntime() {
       engine?.stop();
       engine = null;
       driver.stop();
+      adminStore.reset();
       const u = session.user;
       if (!u || !session.token) {
         backend.disconnect();
         rt.setBots([]);
         return;
       }
-      backend.connect(u.id, session.token);
+      backend.connect(session.token);
       if (u.role === 'client') {
         const center = await session.locate();
         engine = new BotEngine(u.id, rt.setBots);
         engine.start(center);
-      } else {
+      } else if (u.role === 'driver') {
         await driver.start();
       }
+      // El administrador solo observa: ni bots ni ubicación propia
     },
     { immediate: true }
   );
@@ -57,6 +65,7 @@ export function useAppRuntime() {
   // Avisos de cambios de estado
   const known = new Map<string, OrderStatus>();
   let primed = false;
+  const startedAt = Date.now();
   watch(
     () => rt.orders.map((o) => `${o.id}:${o.status}`).join('|'),
     () => {
@@ -65,6 +74,35 @@ export function useAppRuntime() {
         return;
       }
       for (const o of rt.orders) {
+        if (me.role === 'admin') {
+          const prevAdmin = known.get(o.id);
+          known.set(o.id, o.status);
+          if (prevAdmin === o.status) {
+            continue;
+          }
+          if (!prevAdmin && o.status === 'pending' && o.createdAt > startedAt) {
+            toast({
+              icon: CATEGORY_META[o.category].icon,
+              title: `Nuevo pedido para ${firstName(o.driverName)}`,
+              body: o.description,
+              to: `/orders/${o.id}`,
+            });
+          } else if (
+            prevAdmin &&
+            (o.status === 'rejected' || o.status === 'cancelled')
+          ) {
+            toast({
+              icon: '⚠️',
+              title: `${o.code}: ${o.status === 'rejected' ? `${firstName(o.driverName)} lo rechazó` : 'cancelado'}`,
+              body:
+                o.status === 'rejected'
+                  ? 'Puedes reasignarlo a otro repartidor'
+                  : undefined,
+              to: `/orders/${o.id}`,
+            });
+          }
+          continue;
+        }
         if (o.clientId !== me.id && o.driverId !== me.id) {
           continue;
         }

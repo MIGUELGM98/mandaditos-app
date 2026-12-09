@@ -107,3 +107,25 @@ export function suggestFee(meters: number): number {
   const raw = baseFee + (meters / 1000) * perKm;
   return Math.max(minFee, Math.round(raw / 5) * 5);
 }
+
+/** Encabezado para el jefe de grupo */
+export function adminHeadline(o: Order): string {
+  const d = firstName(o.driverName);
+  const c = firstName(o.clientName);
+  switch (o.status) {
+    case 'pending':
+      return `Esperando que ${d} acepte`;
+    case 'accepted':
+      return o.pickup
+        ? `${d} va por el pedido`
+        : `${d} está consiguiendo el pedido`;
+    case 'delivering':
+      return `${d} va con ${c}`;
+    case 'delivered':
+      return `Entregado a ${c}`;
+    case 'rejected':
+      return `${d} rechazó el pedido`;
+    case 'cancelled':
+      return 'Pedido cancelado';
+  }
+}

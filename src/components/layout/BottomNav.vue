@@ -12,19 +12,30 @@ const activeCount = computed(() =>
   session.user ? rt.ordersOf(session.user.id).filter(isActive).length : 0
 );
 
-const items = computed(() => [
-  {
-    to: session.homeRoute,
-    icon: session.isDriver ? '🛵' : '🗺️',
-    label: 'Inicio',
-  },
-  {
-    to: '/orders',
-    icon: '🧾',
-    label: session.isDriver ? 'Viajes' : 'Pedidos',
-    badge: activeCount.value,
-  },
-]);
+const items = computed(() => {
+  if (session.isAdmin) {
+    const active = rt.orders.filter(isActive).length;
+    return [
+      { to: '/admin', icon: '🗺️', label: 'Mapa', badge: 0 },
+      { to: '/admin/drivers', icon: '🛵', label: 'Repartidores', badge: 0 },
+      { to: '/orders', icon: '🧾', label: 'Pedidos', badge: active },
+    ];
+  }
+  return [
+    {
+      to: session.homeRoute,
+      icon: session.isDriver ? '🛵' : '🗺️',
+      label: 'Inicio',
+      badge: 0,
+    },
+    {
+      to: '/orders',
+      icon: '🧾',
+      label: session.isDriver ? 'Viajes' : 'Pedidos',
+      badge: activeCount.value,
+    },
+  ];
+});
 </script>
 
 <template>

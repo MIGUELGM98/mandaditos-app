@@ -67,6 +67,14 @@ async function accept(o: Order) {
 }
 
 function logout() {
+  if (
+    active.value &&
+    !window.confirm(
+      'Tienes un pedido en curso. Si cierras sesión dejarás de compartir tu ubicación hasta que vuelvas a entrar. ¿Salir de todos modos?'
+    )
+  ) {
+    return;
+  }
   driver.stop();
   session.logout();
   router.push('/');
@@ -107,6 +115,13 @@ function logout() {
               </div>
             </div>
             <OnlineSwitch v-model="online" />
+            <button
+              type="button"
+              class="text-xs font-semibold text-ink-mute hover:text-alert"
+              @click="logout"
+            >
+              Salir
+            </button>
           </div>
           <div
             class="mt-3 grid grid-cols-3 gap-2 border-t border-gray-100 pt-3 text-center"
