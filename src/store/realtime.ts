@@ -1,12 +1,11 @@
 import { defineStore } from 'pinia';
-import { computed, ref } from 'vue';
+import { ref } from 'vue';
 import { backend } from '@/services/backend.service';
 import type { ChatMessage, Driver, Order } from '@/types';
 
 /** Lo que "llega del servidor": repartidores, pedidos y mensajes */
 export const useRealtimeStore = defineStore('realtime', () => {
   const realDrivers = ref<Driver[]>([]);
-  const bots = ref<Driver[]>([]);
   const orders = ref<Order[]>([]);
   const messages = ref<ChatMessage[]>([]);
   const now = ref(Date.now());
@@ -25,19 +24,8 @@ export const useRealtimeStore = defineStore('realtime', () => {
     window.setInterval(() => (now.value = Date.now()), 2000);
   }
 
-  function setBots(list: Driver[]) {
-    bots.value = list;
-  }
-
-  /** Repartidores reales conectados (con señal reciente) + simulados */
-  const liveDrivers = computed(() => [
-    ...realDrivers.value.filter((d) => d.online),
-    ...bots.value,
-  ]);
-
-  const driverById = (id: string) =>
-    bots.value.find((d) => d.id === id) ??
-    realDrivers.value.find((d) => d.id === id);
+  const driverById = (id: string | null) =>
+    id ? realDrivers.value.find((d) => d.id === id) : undefined;
 
   const orderById = (id: string) => orders.value.find((o) => o.id === id);
 
@@ -54,18 +42,15 @@ export const useRealtimeStore = defineStore('realtime', () => {
 
   const ordersOf = (userId: string) =>
     orders.value
-      .filter((o) => o.clientId === userId || o.driverId === userId)
+      .filter((o) => o.driverId === userId)
       .sort((a, b) => b.createdAt - a.createdAt);
 
   return {
     realDrivers,
-    bots,
     orders,
     messages,
     now,
-    liveDrivers,
     start,
-    setBots,
     driverById,
     orderById,
     messagesFor,

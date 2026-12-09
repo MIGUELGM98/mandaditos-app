@@ -4,7 +4,6 @@ import AppButton from '@/components/ui/AppButton.vue';
 import type { LatLng, Order } from '@/types';
 import { formatMoney, timeAgo } from '@/utils/format';
 import { formatDistance, roadDistanceM } from '@/utils/geo';
-import { CATEGORY_META } from '@/utils/order';
 
 const props = defineProps<{
   order: Order;
@@ -13,6 +12,7 @@ const props = defineProps<{
 }>();
 defineEmits<{ accept: []; reject: [] }>();
 
+/** De donde estoy a recoger, y de ahí a entregar */
 const tripM = computed(() => {
   if (!props.from) {
     return null;
@@ -27,18 +27,24 @@ const tripM = computed(() => {
 <template>
   <div class="rounded-2xl border-2 border-primary bg-white p-4 shadow-card">
     <div class="mb-2 flex items-center justify-between">
-      <span class="chip bg-primary text-white">
-        {{ CATEGORY_META[order.category].icon }} Nueva solicitud
-      </span>
+      <span class="chip bg-primary text-white"
+        >🛵 Pedido nuevo · {{ order.code }}</span
+      >
       <span class="text-xs text-ink-mute">{{ timeAgo(order.createdAt) }}</span>
     </div>
-    <p class="font-semibold">{{ order.description }}</p>
-    <p class="mt-1 text-xs text-ink-soft">
-      Para {{ order.clientName }} · 🏠 {{ order.dropoff.label }}
-    </p>
-    <p v-if="order.pickup" class="text-xs text-ink-soft">
-      🏪 {{ order.pickup.label }}
-    </p>
+    <div class="space-y-1 text-sm">
+      <p>
+        <span class="text-ink-mute">🏪 Recoger:</span>
+        {{ order.pickup?.label ?? '—' }}
+      </p>
+      <p>
+        <span class="text-ink-mute">🏠 Entregar a {{ order.clientName }}:</span>
+        {{ order.dropoff.label }}
+      </p>
+      <p v-if="order.description" class="text-ink-soft">
+        📝 {{ order.description }}
+      </p>
+    </div>
     <div class="mt-3 flex items-end justify-between">
       <div>
         <div class="text-2xl font-extrabold">{{ formatMoney(order.fee) }}</div>
@@ -47,9 +53,6 @@ const tripM = computed(() => {
             >{{ formatDistance(tripM) }} de recorrido ·
           </template>
           {{ order.payment === 'cash' ? 'Efectivo' : 'Transferencia' }}
-          <template v-if="order.budget">
-            · compra hasta {{ formatMoney(order.budget) }}</template
-          >
         </div>
       </div>
     </div>

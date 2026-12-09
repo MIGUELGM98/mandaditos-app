@@ -108,6 +108,11 @@ export async function checkCredentials(
   if (!row || !ok) {
     throw new AuthError('Teléfono o contraseña incorrectos');
   }
+  if (row.role === 'client') {
+    throw new AuthError(
+      'Las cuentas de cliente ya no se usan: pide tus mandados desde el link de tu servicio'
+    );
+  }
   if (!row.active) {
     throw new AuthError(
       'Tu cuenta está desactivada. Habla con tu administrador'
@@ -117,7 +122,7 @@ export async function checkCredentials(
 }
 
 // ---------- Sesiones ----------
-const tokenHash = (token: string) =>
+export const tokenHash = (token: string) =>
   createHash('sha256').update(token).digest('hex');
 
 export async function createSession(userId: string): Promise<string> {
@@ -136,7 +141,7 @@ export async function userByToken(token: unknown): Promise<UserSession | null> {
   }
   const { rows } = await pool.query(
     `update sessions s set last_used_at = $2 from users u
-     where s.token_hash = $1 and u.id = s.user_id and u.active
+     where s.token_hash = $1 and u.id = s.user_id and u.active and u.role <> 'client'
      returning u.*`,
     [tokenHash(token), Date.now()]
   );

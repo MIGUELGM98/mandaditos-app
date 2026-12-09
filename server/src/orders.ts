@@ -1,10 +1,14 @@
+import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type {
   ChatMessage,
   Order,
   OrderStatus,
+  PublicOrder,
   UserSession,
 } from '../../src/types/index.ts';
+import { feeFor, tripMeters } from '../../src/utils/pricing.ts';
+import { normalizePhone, tokenHash } from './auth.ts';
 import { pool } from './db.ts';
 
 // ---------- Validación de lo que manda el navegador ----------
@@ -15,20 +19,26 @@ const point = z.object({
 });
 const place = point.extend({ label: z.string().trim().min(1).max(200) });
 
-export const newOrderSchema = z.object({
-  id,
-  code: z.string().regex(/^MD-\d{4}$/),
-  driverId: z.string().min(1).max(80),
-  driverName: z.string().trim().min(1).max(60),
-  driverVehicle: z.string().trim().min(1).max(60),
-  driverIsBot: z.boolean(),
-  category: z.enum(['food', 'pharmacy', 'grocery', 'package', 'other']),
-  description: z.string().trim().min(5).max(300),
-  pickup: place.nullable(),
+/** Lo que manda el cliente desde el portal (sin cuenta) */
+export const guestOrderSchema = z.object({
+  name: z.string().trim().min(2, 'Escribe tu nombre').max(60),
+  phone: z
+    .string()
+    .max(20)
+    .transform((v, ctx) => {
+      const phone = normalizePhone(v);
+      if (!phone) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'El teléfono debe tener 10 dígitos',
+        });
+        return z.NEVER;
+      }
+      return phone;
+    }),
+  pickup: place,
   dropoff: place,
-  budget: z.number().min(0).max(20000).nullable(),
-  fee: z.number().min(0).max(5000),
-  payment: z.enum(['cash', 'transfer']),
+  notes: z.string().trim().max(500).default(''),
 });
 
 export const orderPatchSchema = z.object({
@@ -63,11 +73,12 @@ export function rowToOrder(r: any): Order {
   return {
     id: r.id,
     code: r.code,
-    clientId: r.client_id,
+    clientId: r.client_id ?? null,
     clientName: r.client_name,
-    driverId: r.driver_id,
-    driverName: r.driver_name,
-    driverVehicle: r.driver_vehicle,
+    customerPhone: r.customer_phone ?? null,
+    driverId: r.driver_id ?? null,
+    driverName: r.driver_name ?? null,
+    driverVehicle: r.driver_vehicle ?? null,
     driverIsBot: r.driver_is_bot,
     adminId: r.admin_id ?? null,
     category: r.category,
@@ -104,12 +115,7 @@ export async function getOrder(orderId: string): Promise<Order | null> {
 
 /** Pedidos recientes que le tocan al usuario según su rol, y sus mensajes */
 export async function loadForUser(user: UserSession) {
-  const where =
-    user.role === 'admin'
-      ? 'admin_id = $1'
-      : user.role === 'driver'
-        ? 'driver_id = $1'
-        : 'client_id = $1';
+  const where = user.role === 'admin' ? 'admin_id = $1' : 'driver_id = $1';
   const { rows } = await pool.query(
     `select * from orders where ${where} order by created_at desc limit ${user.role === 'admin' ? 300 : 100}`,
     [user.id]
@@ -149,9 +155,10 @@ export class RuleError extends Error {}
 
 /** Qué papel juega el usuario en el pedido. En pedidos a bots, el cliente también mueve al bot. */
 function rolesIn(order: Order, user: UserSession) {
-  const asClient = order.clientId === user.id;
+  const asClient = !!order.clientId && order.clientId === user.id;
   const asDriver =
-    order.driverId === user.id || (order.driverIsBot && asClient);
+    (!!order.driverId && order.driverId === user.id) ||
+    (order.driverIsBot && asClient);
   const asAdmin =
     user.role === 'admin' && !!order.adminId && order.adminId === user.id;
   return { asClient, asDriver, asAdmin };
@@ -174,69 +181,117 @@ const ADMIN_MOVES: Partial<Record<OrderStatus, OrderStatus[]>> = {
 };
 const ACTIVE: OrderStatus[] = ['pending', 'accepted', 'delivering'];
 
-export async function insertOrder(
-  input: z.infer<typeof newOrderSchema>,
-  client: UserSession,
-  check: { driverAvailable: (driverId: string) => boolean }
-): Promise<Order> {
-  if (client.role !== 'client') {
-    throw new RuleError('Solo los clientes pueden hacer pedidos');
-  }
-  let driverName = input.driverName;
-  let driverVehicle = input.driverVehicle;
-  let adminId: string | null = null;
-  if (input.driverIsBot) {
-    if (!input.driverId.startsWith(`bot-${client.id}-`)) {
-      throw new RuleError('Repartidor simulado inválido');
-    }
-  } else {
-    const { rows: d } = await pool.query(
-      "select * from users where id = $1 and role = 'driver' and active",
-      [input.driverId]
+/** El pedido nace sin repartidor: el jefe de grupo lo asigna */
+export async function insertGuestOrder(
+  input: z.infer<typeof guestOrderSchema>,
+  adminId: string
+): Promise<{ order: Order; trackingToken: string }> {
+  const meters = tripMeters(input.pickup, input.dropoff);
+  if (meters > 80_000) {
+    throw new RuleError(
+      'Los puntos de recoger y entregar están demasiado lejos entre sí'
     );
-    if (!d[0] || !check.driverAvailable(input.driverId)) {
-      throw new RuleError('Ese repartidor ya no está disponible');
-    }
-    driverName = d[0].name;
-    driverVehicle = d[0].vehicle ?? 'Moto';
-    adminId = d[0].admin_id ?? null;
   }
-  const { rows: active } = await pool.query(
-    "select 1 from orders where client_id = $1 and status in ('pending', 'accepted', 'delivering') limit 1",
-    [client.id]
-  );
-  if (active.length) {
-    throw new RuleError('Ya tienes un pedido en curso');
-  }
+  const trackingToken = randomBytes(24).toString('base64url');
   const now = Date.now();
   const { rows } = await pool.query(
-    `insert into orders (id, code, client_id, client_name, driver_id, driver_name, driver_vehicle,
-       driver_is_bot, category, description, pickup, dropoff, budget, fee, payment, status, history,
-       route, rating, created_at, updated_at, admin_id)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,'pending',$16,null,null,$17,$17,$18)
+    `insert into orders (id, code, client_id, client_name, customer_phone, driver_id, driver_name,
+       driver_vehicle, driver_is_bot, category, description, pickup, dropoff, budget, fee, payment,
+       status, history, route, rating, created_at, updated_at, admin_id, tracking_hash)
+     values ($1, $2, null, $3, $4, null, null, null, false, 'other', $5, $6, $7, null, $8, 'cash',
+       'pending', $9, null, null, $10, $10, $11, $12)
      returning *`,
     [
-      input.id,
-      input.code,
-      client.id,
-      client.name,
-      input.driverId,
-      driverName,
-      driverVehicle,
-      input.driverIsBot,
-      input.category,
-      input.description,
-      input.pickup ? JSON.stringify(input.pickup) : null,
+      `ord-${randomUUID()}`,
+      `MD-${randomInt(1000, 10000)}`,
+      input.name,
+      input.phone,
+      input.notes,
+      JSON.stringify(input.pickup),
       JSON.stringify(input.dropoff),
-      input.budget,
-      input.fee,
-      input.payment,
+      feeFor(meters),
       JSON.stringify([{ status: 'pending', at: now }]),
       now,
       adminId,
+      tokenHash(trackingToken),
     ]
   );
-  return rowToOrder(rows[0]);
+  return { order: rowToOrder(rows[0]), trackingToken };
+}
+
+export async function orderByTracking(token: string): Promise<Order | null> {
+  if (!/^[A-Za-z0-9_-]{32}$/.test(token)) {
+    return null;
+  }
+  const { rows } = await pool.query(
+    'select * from orders where tracking_hash = $1',
+    [tokenHash(token)]
+  );
+  return rows[0] ? rowToOrder(rows[0]) : null;
+}
+
+export function publicOrder(o: Order): PublicOrder {
+  return {
+    code: o.code,
+    status: o.status,
+    history: o.history,
+    clientName: o.clientName,
+    pickup: o.pickup,
+    dropoff: o.dropoff,
+    notes: o.description,
+    fee: o.fee,
+    driverName: o.driverName ? o.driverName.split(' ')[0] : null,
+    driverVehicle: o.driverVehicle,
+    route: o.route,
+    createdAt: o.createdAt,
+  };
+}
+
+/**
+ * Lo que puede hacer el cliente desde su link: cancelar mientras nadie lo
+ * lleva, o confirmar que ya lo recibió.
+ */
+export async function guestAction(
+  token: string,
+  action: 'cancel' | 'received'
+): Promise<Order> {
+  const found = await orderByTracking(token);
+  if (!found) {
+    throw new RuleError('Pedido no encontrado');
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('begin');
+    const { rows } = await client.query(
+      'select * from orders where id = $1 for update',
+      [found.id]
+    );
+    const order = rowToOrder(rows[0]);
+    const allowed: OrderStatus[] =
+      action === 'cancel' ? ['pending'] : ['accepted', 'delivering'];
+    if (!allowed.includes(order.status)) {
+      throw new RuleError(
+        action === 'cancel'
+          ? 'El repartidor ya va por tu pedido: escríbenos por WhatsApp para cancelarlo'
+          : 'Tu pedido todavía no va en camino'
+      );
+    }
+    const now = Date.now();
+    const status: OrderStatus = action === 'cancel' ? 'cancelled' : 'delivered';
+    order.history.push({ status, at: now });
+    const res = await client.query(
+      `update orders set status = $2, history = $3, route = null, updated_at = $4
+       where id = $1 returning *`,
+      [order.id, status, JSON.stringify(order.history), now]
+    );
+    await client.query('commit');
+    return rowToOrder(res.rows[0]);
+  } catch (e) {
+    await client.query('rollback');
+    throw e;
+  } finally {
+    client.release();
+  }
 }
 
 export async function applyPatch(
@@ -273,7 +328,7 @@ export async function applyPatch(
           `No se puede pasar de "${order.status}" a "${status}"`
         );
       }
-      if (status === 'accepted' && !order.driverIsBot) {
+      if (status === 'accepted' && !order.driverIsBot && order.driverId) {
         const busy = check.driverBusyWith(order.driverId);
         if (busy && busy !== order.id) {
           throw new RuleError('Termina tu pedido actual antes de aceptar otro');
@@ -281,6 +336,13 @@ export async function applyPatch(
       }
       order.history.push({ status, at: now });
       order.status = status;
+      // En un grupo, rechazar regresa el pedido al jefe para que lo asigne a otro
+      if (status === 'rejected' && order.adminId && !order.driverIsBot) {
+        order.status = 'pending';
+        order.driverId = null;
+        order.driverName = null;
+        order.driverVehicle = null;
+      }
     }
     // Trazar la ruta es del repartidor; borrarla (route: null) viene junto con
     // cancelar/entregar y se permite a quien pudo hacer ese cambio de estado
@@ -305,7 +367,8 @@ export async function applyPatch(
     }
 
     const res = await client.query(
-      `update orders set status = $2, history = $3, route = $4, rating = $5, updated_at = $6
+      `update orders set status = $2, history = $3, route = $4, rating = $5, updated_at = $6,
+         driver_id = $7, driver_name = $8, driver_vehicle = $9
        where id = $1 returning *`,
       [
         order.id,
@@ -314,6 +377,9 @@ export async function applyPatch(
         order.route ? JSON.stringify(order.route) : null,
         order.rating,
         now,
+        order.driverId,
+        order.driverName,
+        order.driverVehicle,
       ]
     );
     await client.query('commit');
@@ -345,7 +411,7 @@ export async function insertMessage(
     order.clientId === user.id &&
     data.senderId === order.driverId
   ) {
-    senderName = order.driverName;
+    senderName = order.driverName ?? 'Repartidor';
   } else {
     throw new RuleError('No puedes escribir en este chat');
   }
@@ -363,14 +429,14 @@ export const assignSchema = z.object({
 });
 
 /**
- * El administrador pasa un pedido (pendiente, aceptado o rechazado) a otro repartidor de su grupo.
- * El pedido vuelve a "pendiente" para que el nuevo repartidor lo acepte.
+ * El administrador asigna un pedido (o lo pasa a otro repartidor de su grupo).
+ * Queda "pendiente" hasta que el repartidor lo acepta.
  */
 export async function assignOrder(
   data: z.infer<typeof assignSchema>,
   admin: UserSession,
   check: { driverBusyWith: (driverId: string) => string | undefined }
-): Promise<{ order: Order; previousDriverId: string }> {
+): Promise<{ order: Order; previousDriverId: string | null }> {
   if (admin.role !== 'admin') {
     throw new RuleError('Solo un administrador puede reasignar pedidos');
   }
@@ -387,20 +453,8 @@ export async function assignOrder(
     }
     if (!['pending', 'accepted', 'rejected'].includes(order.status)) {
       throw new RuleError(
-        'Solo se reasignan pedidos pendientes, aceptados o rechazados'
+        'Solo se asignan pedidos pendientes, aceptados o rechazados'
       );
-    }
-    if (order.status === 'rejected') {
-      const { rows: other } = await client.query(
-        `select 1 from orders where client_id = $1 and id <> $2
-           and status in ('pending', 'accepted', 'delivering') limit 1`,
-        [order.clientId, order.id]
-      );
-      if (other.length) {
-        throw new RuleError(
-          'El cliente ya hizo otro pedido; no se puede reactivar este'
-        );
-      }
     }
     if (order.driverId === data.driverId) {
       throw new RuleError('El pedido ya es de ese repartidor');
@@ -434,6 +488,68 @@ export async function assignOrder(
     );
     await client.query('commit');
     return { order: rowToOrder(res.rows[0]), previousDriverId: order.driverId };
+  } catch (e) {
+    await client.query('rollback');
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
+export const claimSchema = z.object({ id });
+
+/**
+ * Un repartidor toma un pedido sin dueño. Si dos lo tocan al mismo tiempo,
+ * la base atiende uno a la vez (for update): el primero se lo queda.
+ */
+export async function claimOrder(
+  data: z.infer<typeof claimSchema>,
+  driver: UserSession,
+  check: {
+    canClaim: (orderId: string, driverId: string) => boolean;
+    driverBusyWith: (driverId: string) => string | undefined;
+  }
+): Promise<Order> {
+  if (driver.role !== 'driver' || !driver.adminId) {
+    throw new RuleError('Solo los repartidores de un grupo toman pedidos');
+  }
+  if (check.driverBusyWith(driver.id)) {
+    throw new RuleError('Termina tu pedido actual antes de tomar otro');
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('begin');
+    const { rows } = await client.query(
+      'select * from orders where id = $1 for update',
+      [data.id]
+    );
+    const order = rows[0] ? rowToOrder(rows[0]) : null;
+    if (!order || order.adminId !== driver.adminId) {
+      throw new RuleError('Ese pedido no es de tu grupo');
+    }
+    if (order.driverId || order.status !== 'pending') {
+      throw new RuleError('Otro repartidor ya tomó este pedido');
+    }
+    if (!check.canClaim(order.id, driver.id)) {
+      throw new RuleError('Este pedido todavía es para repartidores más cerca');
+    }
+    const now = Date.now();
+    order.history.push({ status: 'accepted', at: now });
+    const res = await client.query(
+      `update orders set driver_id = $2, driver_name = $3, driver_vehicle = $4,
+         status = 'accepted', history = $5, updated_at = $6
+       where id = $1 returning *`,
+      [
+        order.id,
+        driver.id,
+        driver.name,
+        driver.vehicle ?? 'Moto',
+        JSON.stringify(order.history),
+        now,
+      ]
+    );
+    await client.query('commit');
+    return rowToOrder(res.rows[0]);
   } catch (e) {
     await client.query('rollback');
     throw e;

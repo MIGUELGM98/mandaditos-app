@@ -19,6 +19,14 @@ export interface UserSession {
   adminId?: string | null;
 }
 
+/** Portal público de un jefe de grupo: https://…/{slug} */
+export interface Portal {
+  slug: string;
+  name: string;
+  /** WhatsApp del jefe de grupo, para que el cliente pueda escribirle */
+  phone: string;
+}
+
 /** Repartidor visto por su administrador */
 export interface GroupDriver {
   id: string;
@@ -67,11 +75,15 @@ export type PaymentMethod = 'cash' | 'transfer';
 export interface Order {
   id: string;
   code: string;
-  clientId: string;
+  /** Cuenta del cliente (solo pedidos antiguos); los pedidos del portal no tienen cuenta */
+  clientId: string | null;
   clientName: string;
-  driverId: string;
-  driverName: string;
-  driverVehicle: string;
+  /** Teléfono que dejó el cliente en el portal */
+  customerPhone: string | null;
+  /** null mientras el jefe de grupo no lo asigna */
+  driverId: string | null;
+  driverName: string | null;
+  driverVehicle: string | null;
   driverIsBot: boolean;
   /** Administrador del grupo del repartidor (null en pedidos a repartidores simulados) */
   adminId: string | null;
@@ -91,22 +103,56 @@ export interface Order {
   updatedAt: number;
 }
 
-export type NewOrderInput = Pick<
-  Order,
-  | 'clientId'
-  | 'clientName'
-  | 'driverId'
-  | 'driverName'
-  | 'driverVehicle'
-  | 'driverIsBot'
-  | 'category'
-  | 'description'
-  | 'pickup'
-  | 'dropoff'
-  | 'budget'
-  | 'fee'
-  | 'payment'
->;
+/** Lo que llena el cliente en el portal */
+export interface GuestOrderInput {
+  name: string;
+  phone: string;
+  pickup: Place;
+  dropoff: Place;
+  notes: string;
+}
+
+/** Lo que ve el cliente de su pedido (sin datos internos) */
+export interface PublicOrder {
+  code: string;
+  status: OrderStatus;
+  history: { status: OrderStatus; at: number }[];
+  clientName: string;
+  pickup: Place | null;
+  dropoff: Place;
+  notes: string;
+  fee: number;
+  driverName: string | null;
+  driverVehicle: string | null;
+  route: LatLng[] | null;
+  createdAt: number;
+}
+
+export interface TrackingSnapshot {
+  order: PublicOrder;
+  portal: Portal;
+  /** Posición en vivo del repartidor mientras va por el pedido o lo lleva */
+  driver: LatLng | null;
+}
+
+/** Estadísticas del grupo para el jefe */
+export interface GroupStats {
+  days: {
+    day: string;
+    total: number;
+    delivered: number;
+    cancelled: number;
+    earnings: number;
+  }[];
+  drivers: {
+    id: string;
+    name: string;
+    delivered: number;
+    earnings: number;
+    avgDeliveryMin: number | null;
+    avgTakeSec: number | null;
+  }[];
+}
 
 export interface ChatMessage {
   id: string;

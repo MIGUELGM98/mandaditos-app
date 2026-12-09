@@ -9,7 +9,8 @@
     "start": "tsx --env-file-if-exists=.env src/index.ts",
     "db:check": "tsx --env-file-if-exists=.env src/check-db.ts",
     "type-check": "tsc --noEmit",
-    "create-admin": "tsx --env-file-if-exists=.env src/scripts-create-admin.ts"
+    "create-admin": "tsx --env-file-if-exists=.env src/scripts-create-admin.ts",
+    "set-portal": "tsx --env-file-if-exists=.env src/scripts-set-portal.ts"
   },
   "engines": {
     "node": ">=22.0.0"

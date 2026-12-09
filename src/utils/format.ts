@@ -23,10 +23,6 @@ export function uid(): string {
   );
 }
 
-export function orderCode(): string {
-  return `MD-${Math.floor(1000 + Math.random() * 9000)}`;
-}
-
 export const firstName = (name: string) => name.trim().split(/\s+/)[0] ?? name;
 
 export function initials(name: string): string {

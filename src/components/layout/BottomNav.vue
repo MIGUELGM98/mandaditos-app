@@ -19,6 +19,7 @@ const items = computed(() => {
       { to: '/admin', icon: '🗺️', label: 'Mapa', badge: 0 },
       { to: '/admin/drivers', icon: '🛵', label: 'Repartidores', badge: 0 },
       { to: '/orders', icon: '🧾', label: 'Pedidos', badge: active },
+      { to: '/admin/stats', icon: '📊', label: 'Estadísticas', badge: 0 },
     ];
   }
   return [

@@ -101,5 +101,18 @@ export async function migrate() {
 
     alter table orders add column if not exists admin_id text;
     create index if not exists orders_admin_idx on orders (admin_id, created_at desc);
+
+    -- v3: portal público por jefe de grupo; los clientes piden sin cuenta
+    alter table users add column if not exists slug text;
+    alter table users add column if not exists portal_name text;
+    create unique index if not exists users_slug_idx on users (slug) where slug is not null;
+
+    alter table orders alter column client_id drop not null;
+    alter table orders alter column driver_id drop not null;
+    alter table orders alter column driver_name drop not null;
+    alter table orders alter column driver_vehicle drop not null;
+    alter table orders add column if not exists customer_phone text;
+    alter table orders add column if not exists tracking_hash text;
+    create unique index if not exists orders_tracking_idx on orders (tracking_hash) where tracking_hash is not null;
   `);
 }

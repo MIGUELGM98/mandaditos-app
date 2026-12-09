@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import { api } from '@/services/backend.service';
-import type { Driver, GroupDriver, LatLng } from '@/types';
+import type { Driver, GroupDriver, LatLng, Portal } from '@/types';
 import { colorFor } from '@/utils/format';
 import { useRealtimeStore } from './realtime';
 import { useSessionStore } from './session';
@@ -20,6 +20,8 @@ export const useAdminStore = defineStore('admin', () => {
   const rt = useRealtimeStore();
 
   const drivers = ref<GroupDriver[]>([]);
+  /** Su link para clientes */
+  const portal = ref<Portal | null>(null);
   const loading = ref(false);
   const loaded = ref(false);
   const error = ref<string | null>(null);
@@ -33,9 +35,14 @@ export const useAdminStore = defineStore('admin', () => {
     loading.value = true;
     error.value = null;
     try {
-      drivers.value = (
-        await call<{ drivers: GroupDriver[] }>('/drivers')
-      ).drivers;
+      const [d, p] = await Promise.all([
+        call<{ drivers: GroupDriver[] }>('/drivers'),
+        portal.value
+          ? Promise.resolve({ portal: portal.value })
+          : call<{ portal: Portal | null }>('/portal'),
+      ]);
+      drivers.value = d.drivers;
+      portal.value = p.portal;
       loaded.value = true;
     } catch (e) {
       error.value = (e as Error).message;
@@ -131,11 +138,13 @@ export const useAdminStore = defineStore('admin', () => {
 
   function reset() {
     drivers.value = [];
+    portal.value = null;
     loaded.value = false;
   }
 
   return {
     drivers,
+    portal,
     loading,
     loaded,
     error,

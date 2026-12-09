@@ -11,11 +11,13 @@ import { ref } from 'vue';
 import type {
   ChatMessage,
   Driver,
-  NewOrderInput,
+  GuestOrderInput,
   Order,
+  Portal,
+  TrackingSnapshot,
   UserSession,
 } from '@/types';
-import { orderCode, uid } from '@/utils/format';
+import { uid } from '@/utils/format';
 
 export interface BackendSnapshot {
   drivers: Driver[];
@@ -75,9 +77,25 @@ type AuthResponse = { user: UserSession; token: string };
 export const authApi = {
   login: (phone: string, password: string) =>
     api<AuthResponse>('/auth/login', { body: { phone, password } }),
-  register: (name: string, phone: string, password: string) =>
-    api<AuthResponse>('/auth/register', { body: { name, phone, password } }),
   logout: (token: string) => api('/auth/logout', { method: 'POST', token }),
+};
+
+/** Portal público: el cliente pide y sigue su pedido sin cuenta */
+export const publicApi = {
+  portal: (slug: string) =>
+    api<{ portal: Portal }>(`/public/portals/${encodeURIComponent(slug)}`),
+  createOrder: (slug: string, input: GuestOrderInput) =>
+    api<TrackingSnapshot & { trackingToken: string }>(
+      `/public/portals/${encodeURIComponent(slug)}/orders`,
+      { body: input }
+    ),
+  track: (token: string) =>
+    api<TrackingSnapshot>(`/public/track/${encodeURIComponent(token)}`),
+  action: (token: string, action: 'cancel' | 'received') =>
+    api<TrackingSnapshot>(
+      `/public/track/${encodeURIComponent(token)}/${action}`,
+      { method: 'POST' }
+    ),
 };
 
 class RealtimeBackend {
@@ -249,33 +267,6 @@ class RealtimeBackend {
     this.socket?.emit('driver:offline');
   }
 
-  createOrder(input: NewOrderInput): Order {
-    const now = Date.now();
-    const order: Order = {
-      ...input,
-      id: uid(),
-      code: orderCode(),
-      status: 'pending',
-      adminId: null,
-      history: [{ status: 'pending', at: now }],
-      route: null,
-      rating: null,
-      createdAt: now,
-      updatedAt: now,
-    };
-    this.putOrder(order);
-    // clientId/clientName los pone el servidor a partir de la sesión
-    const payload: Record<string, unknown> = {
-      ...input,
-      id: order.id,
-      code: order.code,
-    };
-    delete payload.clientId;
-    delete payload.clientName;
-    this.send('order:create', payload, () => this.dropOrder(order.id));
-    return order;
-  }
-
   updateOrder(
     id: string,
     patch: Partial<Pick<Order, 'status' | 'route' | 'rating'>>
@@ -298,7 +289,12 @@ class RealtimeBackend {
     });
   }
 
-  /** Administrador: pasar el pedido a otro repartidor de su grupo */
+  /** Repartidor: tomar un pedido sin dueño (el primero que lo toca se lo queda) */
+  claimOrder(id: string): Promise<boolean> {
+    return this.send('order:claim', { id });
+  }
+
+  /** Administrador: asignar el pedido (o pasarlo) a un repartidor de su grupo */
   assignOrder(id: string, driverId: string): Promise<boolean> {
     return this.send('order:assign', { id, driverId });
   }

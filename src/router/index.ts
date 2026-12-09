@@ -5,6 +5,8 @@ import { useSessionStore } from '@/store';
 declare module 'vue-router' {
   interface RouteMeta {
     public?: boolean;
+    /** Se puede abrir con o sin sesión (el portal de clientes) */
+    open?: boolean;
     /** Roles que pueden entrar; sin esto, cualquier usuario con sesión */
     roles?: Role[];
   }
@@ -20,25 +22,17 @@ const router = createRouter({
       meta: { public: true },
     },
 
-    // Cliente
-    {
-      path: '/client',
-      name: 'client-home',
-      component: () => import('@/views/client/ClientHomeView.vue'),
-      meta: { roles: ['client'] },
-    },
-    {
-      path: '/client/request/:driverId',
-      name: 'new-order',
-      component: () => import('@/views/client/NewOrderView.vue'),
-      meta: { roles: ['client'] },
-    },
-
     // Repartidor
     {
       path: '/driver',
       name: 'driver-home',
       component: () => import('@/views/driver/DriverHomeView.vue'),
+      meta: { roles: ['driver'] },
+    },
+    {
+      path: '/driver/nav/:id',
+      name: 'driver-nav',
+      component: () => import('@/views/driver/DriverNavView.vue'),
       meta: { roles: ['driver'] },
     },
 
@@ -47,6 +41,12 @@ const router = createRouter({
       path: '/admin',
       name: 'admin-home',
       component: () => import('@/views/admin/AdminHomeView.vue'),
+      meta: { roles: ['admin'] },
+    },
+    {
+      path: '/admin/stats',
+      name: 'admin-stats',
+      component: () => import('@/views/admin/AdminStatsView.vue'),
       meta: { roles: ['admin'] },
     },
     {
@@ -84,11 +84,22 @@ const router = createRouter({
       name: 'chat',
       component: () => import('@/views/orders/ChatView.vue'),
     },
+
+    // Portal de cada jefe de grupo: /encorto, /chuly… (el cliente pide sin cuenta)
+    {
+      path: '/:slug([a-zA-Z0-9-]{3,40})',
+      name: 'portal',
+      component: () => import('@/views/portal/PortalView.vue'),
+      meta: { open: true },
+    },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 });
 
 router.beforeEach((to) => {
+  if (to.meta.open) {
+    return true;
+  }
   const session = useSessionStore();
   if (!session.user || !session.token) {
     return to.meta.public ? true : '/';

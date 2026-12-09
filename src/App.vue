@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { RouterView } from 'vue-router';
+import { RouterView, useRoute } from 'vue-router';
 import AppToaster from '@/components/ui/AppToaster.vue';
 import { useAppRuntime } from '@/composables/useAppRuntime';
 import { appConfig } from '@/config/app.config';
@@ -10,12 +10,18 @@ useAppRuntime();
 
 const session = useSessionStore();
 const status = backend.status;
+const route = useRoute();
 </script>
 
 <template>
+  <!-- Portal de clientes: página sola, sin sesión ni conexión en tiempo real -->
+  <div v-if="route.meta.open" class="h-full w-full bg-surface">
+    <RouterView />
+  </div>
+
   <!-- Jefe de grupo: panel a pantalla completa -->
   <div
-    v-if="session.isAdmin"
+    v-else-if="session.isAdmin"
     class="relative flex h-full w-full flex-col overflow-hidden bg-surface"
   >
     <div
@@ -45,16 +51,17 @@ const status = backend.status;
       <p class="mt-1 text-sm text-white/60">{{ appConfig.city.name }}</p>
       <ul class="mt-6 space-y-3 text-sm text-white/80">
         <li>
-          <b class="text-white">Clientes:</b> crean su cuenta con su teléfono y
-          piden a un repartidor cercano.
+          <b class="text-white">Clientes:</b> no tienen cuenta; piden desde el
+          link de su servicio (por ejemplo /encorto) que les mandan por
+          WhatsApp.
         </li>
         <li>
           <b class="text-white">Repartidores:</b> entran con el teléfono y la
           contraseña que les dio su jefe de grupo.
         </li>
         <li>
-          <b class="text-white">Jefes de grupo:</b> ven a sus repartidores en el
-          mapa y manejan sus pedidos.
+          <b class="text-white">Jefes de grupo:</b> reciben los pedidos de su
+          link, los asignan y ven a sus repartidores en el mapa.
         </li>
       </ul>
     </aside>

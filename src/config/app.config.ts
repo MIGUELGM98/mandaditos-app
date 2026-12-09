@@ -18,21 +18,6 @@ export const appConfig = {
     },
   },
   currency: 'MXN',
-  search: {
-    /** Radio en metros para mostrar repartidores cercanos */
-    radiusM: 5000,
-  },
-  pricing: {
-    baseFee: 25,
-    perKm: 8,
-    minFee: 30,
-  },
-  bots: {
-    count: num(env.VITE_BOT_COUNT, 6),
-    spawnRadiusM: 2500,
-    wanderRadiusM: 3000,
-    acceptRate: 0.9,
-  },
   sim: {
     tickMs: 1000,
     wanderSpeedKmh: 22,

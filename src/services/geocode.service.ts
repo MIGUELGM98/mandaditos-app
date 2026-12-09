@@ -1,4 +1,5 @@
-import type { LatLng } from '@/types';
+import { appConfig } from '@/config/app.config';
+import type { LatLng, Place } from '@/types';
 
 const cache = new Map<string, string>();
 
@@ -33,5 +34,42 @@ export async function reverseGeocode(p: LatLng): Promise<string> {
     return label;
   } catch {
     return coordsLabel(p);
+  }
+}
+
+/**
+ * Buscar una dirección o lugar dentro de la ciudad (Nominatim / OpenStreetMap).
+ * Se llama al tocar "Buscar", no en cada tecla (lo pide su política de uso).
+ */
+export async function searchPlaces(query: string): Promise<Place[]> {
+  const q = query.trim();
+  if (q.length < 3) {
+    return [];
+  }
+  const { lat, lng } = appConfig.city.center;
+  const d = 0.12; // ~13 km alrededor del centro
+  try {
+    const url =
+      'https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=6' +
+      `&accept-language=es&countrycodes=mx&bounded=1` +
+      `&viewbox=${lng - d},${lat + d},${lng + d},${lat - d}` +
+      `&q=${encodeURIComponent(q)}`;
+    const res = await fetch(url);
+    if (!res.ok) {
+      throw new Error(String(res.status));
+    }
+    const data: any[] = await res.json();
+    return data.map((r) => {
+      const a = r.address ?? {};
+      const street = [a.road, a.house_number].filter(Boolean).join(' ');
+      const area = a.neighbourhood || a.suburb || a.quarter || '';
+      const name = r.name && r.name !== a.road ? r.name : '';
+      const label =
+        [name, street, area].filter(Boolean).join(', ') ||
+        String(r.display_name).split(',').slice(0, 3).join(',');
+      return { lat: Number(r.lat), lng: Number(r.lon), label };
+    });
+  } catch {
+    return [];
   }
 }

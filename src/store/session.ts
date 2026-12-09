@@ -4,8 +4,9 @@ import { appConfig } from '@/config/app.config';
 import { authApi } from '@/services/backend.service';
 import type { LatLng, Role, UserSession } from '@/types';
 
+/** Las cuentas de cliente ya no se usan (piden desde el portal sin cuenta) */
 const HOME: Record<Role, string> = {
-  client: '/client',
+  client: '/',
   driver: '/driver',
   admin: '/admin',
 };
@@ -23,7 +24,6 @@ export const useSessionStore = defineStore(
     const locationSource = ref<'gps' | 'city'>('city');
     const lastRead = ref<Record<string, number>>({});
 
-    const isClient = computed(() => user.value?.role === 'client');
     const isDriver = computed(() => user.value?.role === 'driver');
     const isAdmin = computed(() => user.value?.role === 'admin');
     const homeRoute = computed(() =>
@@ -38,11 +38,6 @@ export const useSessionStore = defineStore(
 
     async function login(phone: string, password: string) {
       setSession(await authApi.login(phone, password));
-    }
-
-    /** Solo clientes: repartidores y administradores reciben su cuenta */
-    async function register(name: string, phone: string, password: string) {
-      setSession(await authApi.register(name, phone, password));
     }
 
     function logout() {
@@ -93,12 +88,10 @@ export const useSessionStore = defineStore(
       location,
       locationSource,
       lastRead,
-      isClient,
       isDriver,
       isAdmin,
       homeRoute,
       login,
-      register,
       logout,
       locate,
       markRead,
